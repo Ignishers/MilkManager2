@@ -1,6 +1,7 @@
 package `in`.ignishers.milkmanager2.ui.purchase
 
 import android.app.DatePickerDialog
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -34,6 +35,16 @@ import java.math.BigDecimal
 import java.text.SimpleDateFormat
 import java.util.*
 
+/**
+ * Top-level screen for managing raw milk procurement from suppliers.
+ *
+ * Hosts tabbed views for:
+ * 1. Daily Intake Entry ([DailyEntryTab]) by session and date.
+ * 2. Monthly Summary ([MonthlySummaryTab]) with payment settlement actions.
+ *
+ * @param onBack Callback triggered when user navigates back.
+ * @param viewModel Injected [PurchaseViewModel] instance.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PurchaseScreen(
@@ -174,6 +185,18 @@ fun PurchaseScreen(
     }
 }
 
+/**
+ * Tab content displaying daily milk intake inputs for each registered supplier.
+ *
+ * @param uiState Current purchase UI state.
+ * @param onDateChange Callback when the active date is altered.
+ * @param onSessionChange Callback when the session is toggled between Morning and Evening.
+ * @param onQuantityChange Callback when quantity input for a supplier changes.
+ * @param onRateChange Callback when rate input for a supplier changes.
+ * @param onSaveEntry Callback when an intake record is saved.
+ * @param onDeleteEntry Callback when an intake entry is deleted.
+ * @param onEditSupplier Callback to open the supplier profile editing dialog.
+ */
 @Composable
 private fun DailyEntryTab(
     uiState: PurchaseUiState,
@@ -186,230 +209,21 @@ private fun DailyEntryTab(
     onEditSupplier: (Supplier) -> Unit,
     onAddSupplierClick: () -> Unit
 ) {
-    val context = LocalContext.current
+    DailyDateAndSessionBar(
+        selectedDate = uiState.selectedDate,
+        selectedSession = uiState.selectedSession,
+        onDateChange = onDateChange,
+        onSessionChange = onSessionChange
+    )
 
-    // Date & Session Bar
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Date Switcher
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = {
-                        val cal = Calendar.getInstance()
-                        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                        try {
-                            cal.time = sdf.parse(uiState.selectedDate) ?: Date()
-                        } catch (e: Exception) {
-                            cal.time = Date()
-                        }
-                        cal.add(Calendar.DAY_OF_YEAR, -1)
-                        onDateChange(sdf.format(cal.time))
-                    },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous Day")
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                    modifier = Modifier.clickable {
-                        val cal = Calendar.getInstance()
-                        val parts = uiState.selectedDate.split("-")
-                        if (parts.size == 3) {
-                            cal.set(parts[0].toInt(), parts[1].toInt() - 1, parts[2].toInt())
-                        }
-                        DatePickerDialog(
-                            context,
-                            { _, y, m, d ->
-                                val formatted = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d)
-                                onDateChange(formatted)
-                            },
-                            cal.get(Calendar.YEAR),
-                            cal.get(Calendar.MONTH),
-                            cal.get(Calendar.DAY_OF_MONTH)
-                        ).show()
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.DateRange,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = uiState.selectedDate,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = {
-                        val cal = Calendar.getInstance()
-                        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                        try {
-                            cal.time = sdf.parse(uiState.selectedDate) ?: Date()
-                        } catch (e: Exception) {
-                            cal.time = Date()
-                        }
-                        cal.add(Calendar.DAY_OF_YEAR, 1)
-                        onDateChange(sdf.format(cal.time))
-                    },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next Day")
-                }
-            }
-
-            // Session Selector: Morning vs Evening
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                val isMorning = uiState.selectedSession.equals("Morning", ignoreCase = true)
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isMorning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, if (isMorning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onSessionChange("Morning") }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "☀️ Morning",
-                            fontWeight = FontWeight.Bold,
-                            color = if (isMorning) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (!isMorning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, if (!isMorning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onSessionChange("Evening") }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "🌙 Evening",
-                            fontWeight = FontWeight.Bold,
-                            color = if (!isMorning) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    // Daily Summary Banner
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = stringResource(R.string.today_procurement),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                )
-                Text(
-                    text = "${uiState.todayTotalQuantity.stripTrailingZeros().toPlainString()} L",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Black,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                )
-            }
-            if (uiState.todayTotalAmount > BigDecimal.ZERO) {
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "Estimated Amount",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                    Text(
-                        text = "₹${uiState.todayTotalAmount.stripTrailingZeros().toPlainString()}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-        }
-    }
+    DailySummaryBanner(
+        todayTotalQuantity = uiState.todayTotalQuantity,
+        todayTotalAmount = uiState.todayTotalAmount
+    )
 
     // Suppliers Input List
     if (uiState.suppliers.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Person,
-                    contentDescription = null,
-                    modifier = Modifier.size(56.dp),
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                )
-                Text(
-                    text = stringResource(R.string.no_suppliers),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = stringResource(R.string.add_supplier_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Button(
-                    onClick = onAddSupplierClick,
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.add_supplier))
-                }
-            }
-        }
+        EmptySuppliersState(onAddSupplierClick = onAddSupplierClick)
     } else {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -433,6 +247,252 @@ private fun DailyEntryTab(
     }
 }
 
+private fun shiftIsoDate(dateStr: String, daysDelta: Int): String {
+    val cal = Calendar.getInstance()
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    cal.time = try {
+        sdf.parse(dateStr) ?: Date()
+    } catch (_: Exception) {
+        Date()
+    }
+    cal.add(Calendar.DAY_OF_YEAR, daysDelta)
+    return sdf.format(cal.time)
+}
+
+private fun showPurchaseDatePicker(
+    context: Context,
+    selectedDate: String,
+    onDateChange: (String) -> Unit
+) {
+    val cal = Calendar.getInstance()
+    val parts = selectedDate.split("-")
+    if (parts.size == 3) {
+        cal.set(parts[0].toInt(), parts[1].toInt() - 1, parts[2].toInt())
+    }
+    DatePickerDialog(
+        context,
+        { _, y, m, d ->
+            val formatted = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d)
+            onDateChange(formatted)
+        },
+        cal.get(Calendar.YEAR),
+        cal.get(Calendar.MONTH),
+        cal.get(Calendar.DAY_OF_MONTH)
+    ).show()
+}
+
+@Composable
+private fun DailyDateAndSessionBar(
+    selectedDate: String,
+    selectedSession: String,
+    onDateChange: (String) -> Unit,
+    onSessionChange: (String) -> Unit
+) {
+    val context = LocalContext.current
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Date Switcher
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { onDateChange(shiftIsoDate(selectedDate, -1)) },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous Day")
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    modifier = Modifier.clickable {
+                        showPurchaseDatePicker(context, selectedDate, onDateChange)
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.DateRange,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = selectedDate,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = { onDateChange(shiftIsoDate(selectedDate, 1)) },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next Day")
+                }
+            }
+
+            // Session Selector: Morning vs Evening
+            val isMorning = selectedSession.equals("Morning", ignoreCase = true)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SessionToggleChip(
+                    label = "☀️ Morning",
+                    selected = isMorning,
+                    onClick = { onSessionChange("Morning") },
+                    modifier = Modifier.weight(1f)
+                )
+                SessionToggleChip(
+                    label = "🌙 Evening",
+                    selected = !isMorning,
+                    onClick = { onSessionChange("Evening") },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionToggleChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                fontWeight = FontWeight.Bold,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun DailySummaryBanner(
+    todayTotalQuantity: BigDecimal,
+    todayTotalAmount: BigDecimal
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = stringResource(R.string.today_procurement),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Text(
+                    text = "${todayTotalQuantity.stripTrailingZeros().toPlainString()} L",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+            if (todayTotalAmount > BigDecimal.ZERO) {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "Estimated Amount",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        text = "₹${todayTotalAmount.stripTrailingZeros().toPlainString()}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptySuppliersState(onAddSupplierClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Person,
+                contentDescription = null,
+                modifier = Modifier.size(56.dp),
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+            )
+            Text(
+                text = stringResource(R.string.no_suppliers),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = stringResource(R.string.add_supplier_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                onClick = onAddSupplierClick,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.add_supplier))
+            }
+        }
+    }
+}
+
+/**
+ * Editable card presenting intake volume and buying rate for a specific supplier.
+ *
+ * @param input State containing current field text and saved status.
+ * @param onQuantityChange Callback when quantity text changes.
+ * @param onRateChange Callback when unit price text changes.
+ * @param onSave Callback to save or update the intake entry.
+ * @param onDelete Callback to delete the intake entry.
+ * @param onEditSupplier Callback to edit supplier metadata.
+ */
 @Composable
 private fun SupplierDailyCard(
     input: SupplierDailyInputState,
@@ -629,6 +689,14 @@ private fun SupplierDailyCard(
     }
 }
 
+/**
+ * Tab displaying aggregated supplier billing summaries for the selected calendar month.
+ *
+ * @param uiState Current purchase UI state.
+ * @param onYearMonthChange Callback when the active month changes.
+ * @param onTogglePaid Callback to toggle bill paid status for a supplier.
+ * @param onEditSupplier Callback to edit a supplier profile.
+ */
 @Composable
 private fun MonthlySummaryTab(
     uiState: PurchaseUiState,
@@ -763,6 +831,13 @@ private fun MonthlySummaryTab(
     }
 }
 
+/**
+ * Card displaying a supplier's monthly procurement totals and detailed breakdown.
+ *
+ * @param summary Aggregated monthly data for the supplier.
+ * @param onTogglePaid Callback to toggle settled/unpaid invoice status.
+ * @param onEditSupplier Callback to edit supplier profile.
+ */
 @Composable
 private fun SupplierMonthlyCard(
     summary: SupplierMonthlySummary,
@@ -948,6 +1023,14 @@ private fun SupplierMonthlyCard(
     }
 }
 
+/**
+ * Modal dialog for creating or updating a supplier / vendor profile.
+ *
+ * @param supplier Existing [Supplier] to edit, or null to create a new one.
+ * @param onDismiss Callback to dismiss the dialog.
+ * @param onSave Callback providing name, mobile, and default buying rate.
+ * @param onDelete Optional callback to delete/archive the supplier.
+ */
 @Composable
 private fun SupplierDialog(
     supplier: Supplier?,

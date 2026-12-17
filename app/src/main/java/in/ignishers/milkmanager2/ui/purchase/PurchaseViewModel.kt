@@ -16,12 +16,23 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+/**
+ * ViewModel orchestrating milk procurement / purchase operations.
+ *
+ * Manages daily intake entries by supplier and shift session, monthly supplier statement
+ * aggregations, invoice paid-status toggling, and supplier vendor profile CRUD operations.
+ *
+ * @param supplierDao DAO for supplier database operations.
+ * @param purchaseDao DAO for milk purchase database records.
+ */
 class PurchaseViewModel(
     private val supplierDao: SupplierRoomDao,
     private val purchaseDao: MilkPurchaseRoomDao
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PurchaseUiState())
+
+    /** Observes the current purchase UI state as an immutable [StateFlow]. */
     val uiState: StateFlow<PurchaseUiState> = _uiState.asStateFlow()
 
     init {
@@ -38,25 +49,48 @@ class PurchaseViewModel(
         loadData()
     }
 
+    /**
+     * Updates the selected calendar date and refreshes purchase intake records.
+     *
+     * @param date Date formatted as YYYY-MM-DD.
+     */
     fun setDate(date: String) {
         _uiState.value = _uiState.value.copy(selectedDate = date)
         loadData()
     }
 
+    /**
+     * Updates the active shift session (Morning/Evening) and reloads entries.
+     *
+     * @param session Shift name ("Morning" or "Evening").
+     */
     fun setSession(session: String) {
         _uiState.value = _uiState.value.copy(selectedSession = session)
         loadData()
     }
 
+    /**
+     * Updates the selected month for supplier monthly statements.
+     *
+     * @param yearMonth Month prefix string formatted as "YYYY-MM".
+     */
     fun setYearMonth(yearMonth: String) {
         _uiState.value = _uiState.value.copy(selectedYearMonth = yearMonth)
         loadData()
     }
 
+    /**
+     * Sets the active view tab.
+     *
+     * @param tab 0 for Daily Entry, 1 for Monthly Summary.
+     */
     fun setActiveTab(tab: Int) {
         _uiState.value = _uiState.value.copy(activeTab = tab)
     }
 
+    /**
+     * Queries database to populate daily input states and monthly supplier aggregations.
+     */
     fun loadData() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
@@ -75,22 +109,8 @@ class PurchaseViewModel(
                 if (existing != null) {
                     todayQty = todayQty.add(existing.quantity)
                     todayAmt = todayAmt.add(existing.totalAmount)
-                    SupplierDailyInputState(
-                        supplier = s,
-                        existingPurchaseId = existing.id,
-                        quantityInput = existing.quantity.stripTrailingZeros().toPlainString(),
-                        rateInput = existing.pricePerLitre.stripTrailingZeros().toPlainString(),
-                        isSaved = true
-                    )
-                } else {
-                    SupplierDailyInputState(
-                        supplier = s,
-                        existingPurchaseId = 0,
-                        quantityInput = "",
-                        rateInput = s.defaultRate.stripTrailingZeros().toPlainString(),
-                        isSaved = false
-                    )
                 }
+                buildDailyInput(s, existing)
             }
 
             // 2. Monthly Summaries for selectedYearMonth
@@ -101,44 +121,10 @@ class PurchaseViewModel(
             var monthTotalAmt = BigDecimal.ZERO
 
             val summaries = suppliers.map { s ->
-                val sPurchases = monthBySupplier[s.id] ?: emptyList()
-                var sTotalQty = BigDecimal.ZERO
-                var sMorningQty = BigDecimal.ZERO
-                var sEveningQty = BigDecimal.ZERO
-                var sTotalAmt = BigDecimal.ZERO
-                var anyPaid = false
-                var latestPaymentDate: String? = null
-
-                sPurchases.forEach { p ->
-                    sTotalQty = sTotalQty.add(p.quantity)
-                    sTotalAmt = sTotalAmt.add(p.totalAmount)
-                    if (p.session.equals("Morning", ignoreCase = true)) {
-                        sMorningQty = sMorningQty.add(p.quantity)
-                    } else {
-                        sEveningQty = sEveningQty.add(p.quantity)
-                    }
-                    if (p.isPaid == 1) {
-                        anyPaid = true
-                        if (p.paymentDate != null) latestPaymentDate = p.paymentDate
-                    }
-                }
-
-                monthTotalQty = monthTotalQty.add(sTotalQty)
-                monthTotalAmt = monthTotalAmt.add(sTotalAmt)
-
-                val allPaid = sPurchases.isNotEmpty() && sPurchases.all { it.isPaid == 1 }
-
-                SupplierMonthlySummary(
-                    supplier = s,
-                    totalQuantity = sTotalQty,
-                    morningQuantity = sMorningQty,
-                    eveningQuantity = sEveningQty,
-                    totalAmount = sTotalAmt,
-                    isPaid = allPaid,
-                    paymentDate = latestPaymentDate,
-                    entryCount = sPurchases.size,
-                    dailyPurchases = sPurchases
-                )
+                val summary = buildSupplierMonthlySummary(s, monthBySupplier[s.id] ?: emptyList())
+                monthTotalQty = monthTotalQty.add(summary.totalQuantity)
+                monthTotalAmt = monthTotalAmt.add(summary.totalAmount)
+                summary
             }
 
             _uiState.value = _uiState.value.copy(
@@ -154,6 +140,72 @@ class PurchaseViewModel(
         }
     }
 
+    private fun buildDailyInput(
+        supplier: Supplier,
+        existing: MilkPurchase?
+    ): SupplierDailyInputState {
+        return if (existing != null) {
+            SupplierDailyInputState(
+                supplier = supplier,
+                existingPurchaseId = existing.id,
+                quantityInput = existing.quantity.stripTrailingZeros().toPlainString(),
+                rateInput = existing.pricePerLitre.stripTrailingZeros().toPlainString(),
+                isSaved = true
+            )
+        } else {
+            SupplierDailyInputState(
+                supplier = supplier,
+                existingPurchaseId = 0,
+                quantityInput = "",
+                rateInput = supplier.defaultRate.stripTrailingZeros().toPlainString(),
+                isSaved = false
+            )
+        }
+    }
+
+    private fun buildSupplierMonthlySummary(
+        supplier: Supplier,
+        purchases: List<MilkPurchase>
+    ): SupplierMonthlySummary {
+        var totalQty = BigDecimal.ZERO
+        var morningQty = BigDecimal.ZERO
+        var eveningQty = BigDecimal.ZERO
+        var totalAmt = BigDecimal.ZERO
+        var latestPaymentDate: String? = null
+
+        purchases.forEach { p ->
+            totalQty = totalQty.add(p.quantity)
+            totalAmt = totalAmt.add(p.totalAmount)
+            if (p.session.equals("Morning", ignoreCase = true)) {
+                morningQty = morningQty.add(p.quantity)
+            } else {
+                eveningQty = eveningQty.add(p.quantity)
+            }
+            if (p.isPaid == 1 && p.paymentDate != null) {
+                latestPaymentDate = p.paymentDate
+            }
+        }
+
+        val allPaid = purchases.isNotEmpty() && purchases.all { it.isPaid == 1 }
+        return SupplierMonthlySummary(
+            supplier = supplier,
+            totalQuantity = totalQty,
+            morningQuantity = morningQty,
+            eveningQuantity = eveningQty,
+            totalAmount = totalAmt,
+            isPaid = allPaid,
+            paymentDate = latestPaymentDate,
+            entryCount = purchases.size,
+            dailyPurchases = purchases
+        )
+    }
+
+    /**
+     * Updates the temporary quantity text in memory for a specific supplier.
+     *
+     * @param supplierId ID of the supplier.
+     * @param text New quantity string.
+     */
     fun updateQuantityInput(supplierId: Long, text: String) {
         val updated = _uiState.value.dailyInputs.map { item ->
             if (item.supplier.id == supplierId) {
@@ -165,6 +217,12 @@ class PurchaseViewModel(
         _uiState.value = _uiState.value.copy(dailyInputs = updated)
     }
 
+    /**
+     * Updates the unit buying rate text in memory for a specific supplier.
+     *
+     * @param supplierId ID of the supplier.
+     * @param text New unit price string.
+     */
     fun updateRateInput(supplierId: Long, text: String) {
         val updated = _uiState.value.dailyInputs.map { item ->
             if (item.supplier.id == supplierId) {
@@ -176,6 +234,11 @@ class PurchaseViewModel(
         _uiState.value = _uiState.value.copy(dailyInputs = updated)
     }
 
+    /**
+     * Persists the daily milk purchase entry for a supplier into the database.
+     *
+     * @param supplierId ID of the supplier.
+     */
     fun savePurchaseEntry(supplierId: Long) {
         viewModelScope.launch {
             val input = _uiState.value.dailyInputs.find { it.supplier.id == supplierId } ?: return@launch
@@ -208,6 +271,11 @@ class PurchaseViewModel(
         }
     }
 
+    /**
+     * Deletes the milk purchase entry for a supplier on the selected date and session.
+     *
+     * @param supplierId ID of the supplier.
+     */
     fun deletePurchaseEntry(supplierId: Long) {
         viewModelScope.launch {
             purchaseDao.deleteForSupplierDateSession(
@@ -219,6 +287,13 @@ class PurchaseViewModel(
         }
     }
 
+    /**
+     * Adds and persists a new supplier / vendor.
+     *
+     * @param name Supplier name.
+     * @param mobile Contact number or null.
+     * @param defaultRate Default buying rate per litre.
+     */
     fun addSupplier(name: String, mobile: String?, defaultRate: BigDecimal) {
         viewModelScope.launch {
             val count = supplierDao.getAllActiveSuppliersList().size
@@ -233,6 +308,11 @@ class PurchaseViewModel(
         }
     }
 
+    /**
+     * Updates profile details of an existing supplier.
+     *
+     * @param supplier Modified [Supplier] entity.
+     */
     fun updateSupplier(supplier: Supplier) {
         viewModelScope.launch {
             supplier.updatedAt = System.currentTimeMillis()
@@ -241,6 +321,11 @@ class PurchaseViewModel(
         }
     }
 
+    /**
+     * Soft-deletes a supplier to archive their account while preserving historical intake records.
+     *
+     * @param supplierId ID of the supplier to archive.
+     */
     fun deleteSupplier(supplierId: Long) {
         viewModelScope.launch {
             supplierDao.softDelete(supplierId)
@@ -248,6 +333,12 @@ class PurchaseViewModel(
         }
     }
 
+    /**
+     * Marks all purchases for a supplier in the active month as paid or unpaid.
+     *
+     * @param supplierId ID of the supplier.
+     * @param markPaid True to mark settled/paid, false to mark unpaid.
+     */
     fun toggleMonthPaidStatus(supplierId: Long, markPaid: Boolean) {
         viewModelScope.launch {
             val yearMonth = _uiState.value.selectedYearMonth
@@ -264,3 +355,4 @@ class PurchaseViewModel(
         }
     }
 }
+

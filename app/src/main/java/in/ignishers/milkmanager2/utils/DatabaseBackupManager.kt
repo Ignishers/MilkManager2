@@ -30,6 +30,18 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+/**
+ * Statistics and counts of records processed during backup and restore operations.
+ *
+ * @property customersCount Total customer records processed.
+ * @property routesCount Total route group records processed.
+ * @property transactionsCount Total daily delivery transaction records processed.
+ * @property paymentsCount Total customer payment records processed.
+ * @property ratesCount Total milk rate records processed.
+ * @property settingsCount Total configuration settings processed.
+ * @property suppliersCount Total raw milk supplier records processed.
+ * @property purchasesCount Total milk purchase records processed.
+ */
 data class BackupStats(
     var customersCount: Int = 0,
     var routesCount: Int = 0,
@@ -40,6 +52,11 @@ data class BackupStats(
     var suppliersCount: Int = 0,
     var purchasesCount: Int = 0
 ) {
+    /**
+     * Formats a human-readable summary string of non-zero record counts.
+     *
+     * @return Formatted summary like "12 customers, 45 transactions, 5 payments".
+     */
     fun summary(): String {
         val parts = mutableListOf<String>()
         if (customersCount > 0) parts.add("$customersCount customers")
@@ -54,6 +71,21 @@ data class BackupStats(
     }
 }
 
+/**
+ * Data container for full database JSON export and import serialization.
+ *
+ * @property version Backup schema format version.
+ * @property app Application name identifier.
+ * @property exportTimestamp Timestamp in epoch milliseconds when the backup was produced.
+ * @property routes List of all route group entities.
+ * @property customers List of all customer entities.
+ * @property transactions List of all milk delivery transactions.
+ * @property payments List of all payment collection records.
+ * @property rates List of all global milk price history records.
+ * @property settings List of key-value application configuration settings.
+ * @property suppliers List of milk suppliers / vendors.
+ * @property purchases List of raw milk purchase records.
+ */
 data class DatabaseBackupJson(
     val version: Int = 1,
     val app: String = "MilkManager2",
@@ -68,6 +100,18 @@ data class DatabaseBackupJson(
     val purchases: List<MilkPurchase> = emptyList()
 )
 
+/**
+ * Manager handling comprehensive database backup, restore, import, and export workflows.
+ *
+ * Supports multiple formats:
+ * - Multi-table ZIP container holding individual CSV files.
+ * - Full database JSON serialization.
+ * - Single-table CSV exports/imports for customers, transactions, suppliers, and purchases.
+ * - Automatic format detection via magic byte and header sniffing.
+ *
+ * @param context Android context for resolving content URIs and streams.
+ * @param db The Room [AppDatabase] instance.
+ */
 class DatabaseBackupManager(
     private val context: Context,
     private val db: AppDatabase
@@ -78,6 +122,11 @@ class DatabaseBackupManager(
     // CLEAR / TRUNCATE ENTIRE DATABASE
     // Permanently removes all records and resets default rate to 60.0
     // -------------------------------------------------------------------------
+    /**
+     * Clears all tables in the database and seeds an initial default milk rate of 60.0.
+     *
+     * @return [Result.success] on completion, or [Result.failure] on error.
+     */
     suspend fun clearEntireDatabase(): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             db.clearAllTables()
@@ -96,184 +145,66 @@ class DatabaseBackupManager(
     // -------------------------------------------------------------------------
     // 1. ALL TABLES CSV EXPORT (ZIP Container with 6 CSV files)
     // -------------------------------------------------------------------------
+    /**
+     * Exports all database tables into individual CSV files packaged within a single ZIP file.
+     *
+     * @param uri Target storage [Uri] destination chosen by the user.
+     * @return [Result] containing [BackupStats] counts of exported entities.
+     */
     suspend fun exportAllTablesToZip(uri: Uri): Result<BackupStats> = withContext(Dispatchers.IO) {
         try {
             val stats = BackupStats()
             context.contentResolver.openOutputStream(uri)?.use { rawOut ->
                 ZipOutputStream(rawOut.buffered(32768)).use { zos ->
                     val writer = OutputStreamWriter(zos, StandardCharsets.UTF_8)
-
-                    // 1. RouteGroup
-                    val routes = db.routeGroupDao().getAllRouteGroupsList()
-                    stats.routesCount = routes.size
-                    zos.putNextEntry(ZipEntry("route_group.csv"))
-                    writer.write("group_id,parent_group_id,group_name,sort_order,seller_id,is_synced,updated_at,remote_id\n")
-                    for (r in routes) {
-                        writer.write(
-                            "${r.id ?: ""}," +
-                            "${r.parentId ?: ""}," +
-                            "${escapeCsv(r.name)}," +
-                            "${r.sortOrder ?: 0}," +
-                            "${escapeCsv(r.syncSellerId)}," +
-                            "${r.syncIsSynced ?: 0}," +
-                            "${r.syncUpdatedAt ?: 0}," +
-                            "${r.remoteId ?: ""}\n"
-                        )
-                    }
-                    writer.flush()
-                    zos.closeEntry()
-
-                    // 2. Customer
-                    val customers = db.customerDao().getAllCustomersList()
-                    stats.customersCount = customers.size
-                    zos.putNextEntry(ZipEntry("customer.csv"))
-                    writer.write("customer_id,customer_name,customer_mobile,route_id_fk,address_detail,default_qty_morning,default_qty_evening,customer_due_balance,sort_order,auto_entry_enabled,seller_id,is_synced,updated_at,remote_id\n")
-                    for (c in customers) {
-                        writer.write(
-                            "${c.id ?: ""}," +
-                            "${escapeCsv(c.name)}," +
-                            "${escapeCsv(c.mobile)}," +
-                            "${c.routeGroupId ?: ""}," +
-                            "${escapeCsv(c.address)}," +
-                            "${c.defaultQtyMorning ?: BigDecimal.ZERO}," +
-                            "${c.defaultQtyEvening ?: BigDecimal.ZERO}," +
-                            "${c.currentDue ?: BigDecimal.ZERO}," +
-                            "${c.sortOrder ?: 0}," +
-                            "${if (c.autoEntryEnabled) 1 else 0}," +
-                            "${escapeCsv(c.syncSellerId)}," +
-                            "${c.syncIsSynced ?: 0}," +
-                            "${c.syncUpdatedAt ?: 0}," +
-                            "${c.remoteId ?: ""}\n"
-                        )
-                    }
-                    writer.flush()
-                    zos.closeEntry()
-
-                    // 3. DailyTransaction
-                    val transactions = db.dailyTransactionDao().getAllTransactionsList()
-                    stats.transactionsCount = transactions.size
-                    zos.putNextEntry(ZipEntry("milk_transaction.csv"))
-                    writer.write("transaction_id,customer_id_fk,transaction_date,transaction_session,transaction_quantity,transaction_amount,transaction_timestamp,transaction_milk_type,seller_id,is_synced,updated_at,remote_id\n")
-                    for (t in transactions) {
-                        writer.write(
-                            "${t.transactionId}," +
-                            "${t.customerId}," +
-                            "${escapeCsv(t.date)}," +
-                            "${escapeCsv(t.session)}," +
-                            "${t.quantity ?: BigDecimal.ZERO}," +
-                            "${t.amount ?: BigDecimal.ZERO}," +
-                            "${escapeCsv(t.timestamp)}," +
-                            "${escapeCsv(t.milkType)}," +
-                            "${escapeCsv(t.syncSellerId)}," +
-                            "${t.syncIsSynced ?: 0}," +
-                            "${t.syncUpdatedAt ?: 0}," +
-                            "${t.remoteId ?: ""}\n"
-                        )
-                    }
-                    writer.flush()
-                    zos.closeEntry()
-
-                    // 4. Payment
-                    val payments = db.paymentDao().getAllPaymentsList()
-                    stats.paymentsCount = payments.size
-                    zos.putNextEntry(ZipEntry("payment.csv"))
-                    writer.write("payment_id,customer_id_fk,payment_date,payment_amount,payment_mode,payment_reference,seller_id,is_synced,updated_at,remote_id\n")
-                    for (p in payments) {
-                        writer.write(
-                            "${p.paymentId}," +
-                            "${p.customerId}," +
-                            "${escapeCsv(p.date)}," +
-                            "${p.amount}," +
-                            "${escapeCsv(p.paymentMode)}," +
-                            "${escapeCsv(p.reference)}," +
-                            "${escapeCsv(p.syncSellerId)}," +
-                            "${p.syncIsSynced ?: 0}," +
-                            "${p.syncUpdatedAt ?: 0}," +
-                            "${p.remoteId ?: ""}\n"
-                        )
-                    }
-                    writer.flush()
-                    zos.closeEntry()
-
-                    // 5. Global Milk Price
-                    val rates = db.milkRateDao().getAllRatesList()
-                    stats.ratesCount = rates.size
-                    zos.putNextEntry(ZipEntry("global_milk_price.csv"))
-                    writer.write("price_id,price_per_litre,effective_date,seller_id,is_synced,updated_at,remote_id\n")
-                    for (r in rates) {
-                        writer.write(
-                            "${r.id}," +
-                            "${r.price}," +
-                            "${escapeCsv(r.effectiveDate)}," +
-                            "${escapeCsv(r.syncSellerId)}," +
-                            "${r.syncIsSynced ?: 0}," +
-                            "${r.syncUpdatedAt ?: 0}," +
-                            "${r.remoteId ?: ""}\n"
-                        )
-                    }
-                    writer.flush()
-                    zos.closeEntry()
-
-                    // 6. App Settings
-                    val settings = db.appSettingsDao().getAllSettingsList()
-                    stats.settingsCount = settings.size
-                    zos.putNextEntry(ZipEntry("app_settings.csv"))
-                    writer.write("setting_key,setting_value\n")
-                    for (s in settings) {
-                        writer.write(
-                            "${escapeCsv(s.key)}," +
-                            "${escapeCsv(s.value)}\n"
-                        )
-                    }
-                    writer.flush()
-                    zos.closeEntry()
-
-                    // 7. Suppliers
-                    val suppliers = db.supplierDao().getAllSuppliersList()
-                    stats.suppliersCount = suppliers.size
-                    zos.putNextEntry(ZipEntry("supplier.csv"))
-                    writer.write("supplier_id,supplier_name,supplier_mobile,supplier_address,default_rate,is_active,sort_order,is_synced,updated_at,created_at\n")
-                    for (sp in suppliers) {
-                        writer.write(
-                            "${sp.id}," +
-                            "${escapeCsv(sp.name)}," +
-                            "${escapeCsv(sp.mobile)}," +
-                            "${escapeCsv(sp.address)}," +
-                            "${sp.defaultRate}," +
-                            "${sp.isActive}," +
-                            "${sp.sortOrder}," +
-                            "${sp.isSynced}," +
-                            "${sp.updatedAt}," +
-                            "${sp.createdAt}\n"
-                        )
-                    }
-                    writer.flush()
-                    zos.closeEntry()
-
-                    // 8. Milk Purchases
-                    val purchases = db.milkPurchaseDao().getPurchasesForMonthList("")
-                    stats.purchasesCount = purchases.size
-                    zos.putNextEntry(ZipEntry("milk_purchase.csv"))
-                    writer.write("purchase_id,supplier_id_fk,purchase_date,purchase_session,quantity,price_per_litre,total_amount,is_paid,payment_date,notes,is_synced,updated_at,created_at\n")
-                    for (mp in purchases) {
-                        writer.write(
-                            "${mp.id}," +
-                            "${mp.supplierId}," +
-                            "${escapeCsv(mp.purchaseDate)}," +
-                            "${escapeCsv(mp.session)}," +
-                            "${mp.quantity}," +
-                            "${mp.pricePerLitre}," +
-                            "${mp.totalAmount}," +
-                            "${mp.isPaid}," +
-                            "${escapeCsv(mp.paymentDate)}," +
-                            "${escapeCsv(mp.notes)}," +
-                            "${mp.isSynced}," +
-                            "${mp.updatedAt}," +
-                            "${mp.createdAt}\n"
-                        )
-                    }
-                    writer.flush()
-                    zos.closeEntry()
+                    stats.routesCount = writeZipCsvEntry(
+                        zos, writer, "route_group.csv",
+                        "group_id,parent_group_id,group_name,sort_order,seller_id,is_synced,updated_at,remote_id\n",
+                        db.routeGroupDao().getAllRouteGroupsList(),
+                        ::formatRouteCsvRow
+                    )
+                    stats.customersCount = writeZipCsvEntry(
+                        zos, writer, "customer.csv",
+                        "customer_id,customer_name,customer_mobile,route_id_fk,address_detail,default_qty_morning,default_qty_evening,customer_due_balance,sort_order,auto_entry_enabled,seller_id,is_synced,updated_at,remote_id\n",
+                        db.customerDao().getAllCustomersList(),
+                        ::formatCustomerCsvRow
+                    )
+                    stats.transactionsCount = writeZipCsvEntry(
+                        zos, writer, "milk_transaction.csv",
+                        "transaction_id,customer_id_fk,transaction_date,transaction_session,transaction_quantity,transaction_amount,transaction_timestamp,transaction_milk_type,seller_id,is_synced,updated_at,remote_id\n",
+                        db.dailyTransactionDao().getAllTransactionsList(),
+                        ::formatTransactionCsvRow
+                    )
+                    stats.paymentsCount = writeZipCsvEntry(
+                        zos, writer, "payment.csv",
+                        "payment_id,customer_id_fk,payment_date,payment_amount,payment_mode,payment_reference,seller_id,is_synced,updated_at,remote_id\n",
+                        db.paymentDao().getAllPaymentsList(),
+                        ::formatPaymentCsvRow
+                    )
+                    stats.ratesCount = writeZipCsvEntry(
+                        zos, writer, "global_milk_price.csv",
+                        "price_id,price_per_litre,effective_date,seller_id,is_synced,updated_at,remote_id\n",
+                        db.milkRateDao().getAllRatesList(),
+                        ::formatMilkRateCsvRow
+                    )
+                    stats.settingsCount = writeZipCsvEntry(
+                        zos, writer, "app_settings.csv",
+                        "setting_key,setting_value\n",
+                        db.appSettingsDao().getAllSettingsList(),
+                        ::formatAppSettingCsvRow
+                    )
+                    stats.suppliersCount = writeZipCsvEntry(
+                        zos, writer, "supplier.csv",
+                        "supplier_id,supplier_name,supplier_mobile,supplier_address,default_rate,is_active,sort_order,is_synced,updated_at,created_at\n",
+                        db.supplierDao().getAllSuppliersList(),
+                        ::formatSupplierCsvRow
+                    )
+                    stats.purchasesCount = writeZipCsvEntry(
+                        zos, writer, "milk_purchase.csv",
+                        "purchase_id,supplier_id_fk,purchase_date,purchase_session,quantity,price_per_litre,total_amount,is_paid,payment_date,notes,is_synced,updated_at,created_at\n",
+                        db.milkPurchaseDao().getPurchasesForMonthList(""),
+                        ::formatMilkPurchaseCsvRow
+                    )
                 }
             }
             Result.success(stats)
@@ -282,123 +213,225 @@ class DatabaseBackupManager(
         }
     }
 
+    private fun <T> writeZipCsvEntry(
+        zos: ZipOutputStream,
+        writer: OutputStreamWriter,
+        entryName: String,
+        header: String,
+        items: List<T>,
+        formatRow: (T) -> String
+    ): Int {
+        zos.putNextEntry(ZipEntry(entryName))
+        writer.write(header)
+        for (item in items) {
+            writer.write(formatRow(item))
+        }
+        writer.flush()
+        zos.closeEntry()
+        return items.size
+    }
+
+    private fun formatRouteCsvRow(r: RouteGroup): String =
+        "${r.id ?: ""}," +
+        "${r.parentId ?: ""}," +
+        "${escapeCsv(r.name)}," +
+        "${r.sortOrder ?: 0}," +
+        "${escapeCsv(r.syncSellerId)}," +
+        "${r.syncIsSynced ?: 0}," +
+        "${r.syncUpdatedAt ?: 0}," +
+        "${r.remoteId ?: ""}\n"
+
+    private fun formatCustomerCsvRow(c: Customer): String =
+        "${c.id ?: ""}," +
+        "${escapeCsv(c.name)}," +
+        "${escapeCsv(c.mobile)}," +
+        "${c.routeGroupId ?: ""}," +
+        "${escapeCsv(c.address)}," +
+        "${c.defaultQtyMorning ?: BigDecimal.ZERO}," +
+        "${c.defaultQtyEvening ?: BigDecimal.ZERO}," +
+        "${c.currentDue ?: BigDecimal.ZERO}," +
+        "${c.sortOrder ?: 0}," +
+        "${if (c.autoEntryEnabled) 1 else 0}," +
+        "${escapeCsv(c.syncSellerId)}," +
+        "${c.syncIsSynced ?: 0}," +
+        "${c.syncUpdatedAt ?: 0}," +
+        "${c.remoteId ?: ""}\n"
+
+    private fun formatTransactionCsvRow(t: DailyTransaction): String =
+        "${t.transactionId}," +
+        "${t.customerId}," +
+        "${escapeCsv(t.date)}," +
+        "${escapeCsv(t.session)}," +
+        "${t.quantity ?: BigDecimal.ZERO}," +
+        "${t.amount ?: BigDecimal.ZERO}," +
+        "${escapeCsv(t.timestamp)}," +
+        "${escapeCsv(t.milkType)}," +
+        "${escapeCsv(t.syncSellerId)}," +
+        "${t.syncIsSynced ?: 0}," +
+        "${t.syncUpdatedAt ?: 0}," +
+        "${t.remoteId ?: ""}\n"
+
+    private fun formatPaymentCsvRow(p: Payment): String =
+        "${p.paymentId}," +
+        "${p.customerId}," +
+        "${escapeCsv(p.date)}," +
+        "${p.amount}," +
+        "${escapeCsv(p.paymentMode)}," +
+        "${escapeCsv(p.reference)}," +
+        "${escapeCsv(p.syncSellerId)}," +
+        "${p.syncIsSynced ?: 0}," +
+        "${p.syncUpdatedAt ?: 0}," +
+        "${p.remoteId ?: ""}\n"
+
+    private fun formatMilkRateCsvRow(r: MilkRate): String =
+        "${r.id}," +
+        "${r.price}," +
+        "${escapeCsv(r.effectiveDate)}," +
+        "${escapeCsv(r.syncSellerId)}," +
+        "${r.syncIsSynced ?: 0}," +
+        "${r.syncUpdatedAt ?: 0}," +
+        "${r.remoteId ?: ""}\n"
+
+    private fun formatAppSettingCsvRow(s: AppSetting): String =
+        "${escapeCsv(s.key)}," +
+        "${escapeCsv(s.value)}\n"
+
+    private fun formatSupplierCsvRow(sp: Supplier): String =
+        "${sp.id}," +
+        "${escapeCsv(sp.name)}," +
+        "${escapeCsv(sp.mobile)}," +
+        "${escapeCsv(sp.address)}," +
+        "${sp.defaultRate}," +
+        "${sp.isActive}," +
+        "${sp.sortOrder}," +
+        "${sp.isSynced}," +
+        "${sp.updatedAt}," +
+        "${sp.createdAt}\n"
+
+    private fun formatMilkPurchaseCsvRow(mp: MilkPurchase): String =
+        "${mp.id}," +
+        "${mp.supplierId}," +
+        "${escapeCsv(mp.purchaseDate)}," +
+        "${escapeCsv(mp.session)}," +
+        "${mp.quantity}," +
+        "${mp.pricePerLitre}," +
+        "${mp.totalAmount}," +
+        "${mp.isPaid}," +
+        "${escapeCsv(mp.paymentDate)}," +
+        "${escapeCsv(mp.notes)}," +
+        "${mp.isSynced}," +
+        "${mp.updatedAt}," +
+        "${mp.createdAt}\n"
+
     // -------------------------------------------------------------------------
     // 2. ALL TABLES CSV IMPORT (From ZIP containing CSV files)
     // -------------------------------------------------------------------------
+    /**
+     * Unpacks and imports all tables from a ZIP archive containing individual table CSV files.
+     *
+     * Inserts records inside a single database transaction ordered to honor foreign-key dependencies.
+     *
+     * @param uri The [Uri] pointing to the selected ZIP file.
+     * @return [Result] containing [BackupStats] of imported records.
+     */
     suspend fun importAllTablesFromZip(uri: Uri): Result<BackupStats> = withContext(Dispatchers.IO) {
         try {
-            val stats = BackupStats()
             val rawIn = context.contentResolver.openInputStream(uri)
                 ?: return@withContext Result.failure(Exception("Cannot open input stream"))
 
-            // Temporary memory holding lists for safe ordered insert
-            val routeList = mutableListOf<RouteGroup>()
-            val customerList = mutableListOf<Customer>()
-            val transactionList = mutableListOf<DailyTransaction>()
-            val paymentList = mutableListOf<Payment>()
-            val rateList = mutableListOf<MilkRate>()
-            val settingList = mutableListOf<AppSetting>()
-            val supplierList = mutableListOf<Supplier>()
-            val purchaseList = mutableListOf<MilkPurchase>()
-
+            val tables = ParsedBackupTables()
             ZipInputStream(rawIn.buffered(32768)).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
                     val entryName = entry.name.substringAfterLast("/").lowercase()
                     val reader = BufferedReader(InputStreamReader(zis, StandardCharsets.UTF_8))
-
-                    when {
-                        entryName == "route_group.csv" -> {
-                            parseRouteCsv(reader, routeList)
-                        }
-                        entryName == "customer.csv" -> {
-                            parseCustomerCsv(reader, customerList)
-                        }
-                        entryName == "milk_transaction.csv" -> {
-                            parseTransactionCsv(reader, transactionList)
-                        }
-                        entryName == "payment.csv" -> {
-                            parsePaymentCsv(reader, paymentList)
-                        }
-                        entryName == "global_milk_price.csv" -> {
-                            parseMilkRateCsv(reader, rateList)
-                        }
-                        entryName == "app_settings.csv" -> {
-                            parseAppSettingsCsv(reader, settingList)
-                        }
-                        entryName == "supplier.csv" -> {
-                            parseSupplierCsv(reader, supplierList)
-                        }
-                        entryName == "milk_purchase.csv" -> {
-                            parseMilkPurchaseCsv(reader, purchaseList)
-                        }
-                    }
+                    parseZipEntry(entryName, reader, tables)
                     zis.closeEntry()
                     entry = zis.nextEntry
                 }
             }
 
-            // Execute batch inserts inside database transaction in foreign-key order
-            db.runInTransaction {
-                if (routeList.isNotEmpty()) {
-                    routeList.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.routeGroupDao().insertAll(chunk) }
-                    }
-                    stats.routesCount = routeList.size
-                }
-                if (customerList.isNotEmpty()) {
-                    customerList.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.customerDao().insertAll(chunk) }
-                    }
-                    stats.customersCount = customerList.size
-                }
-                if (transactionList.isNotEmpty()) {
-                    transactionList.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.dailyTransactionDao().insertAll(chunk) }
-                    }
-                    stats.transactionsCount = transactionList.size
-                }
-                if (paymentList.isNotEmpty()) {
-                    paymentList.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.paymentDao().insertAll(chunk) }
-                    }
-                    stats.paymentsCount = paymentList.size
-                }
-                if (rateList.isNotEmpty()) {
-                    rateList.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.milkRateDao().insertAll(chunk) }
-                    }
-                    stats.ratesCount = rateList.size
-                }
-                if (settingList.isNotEmpty()) {
-                    settingList.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.appSettingsDao().insertAll(chunk) }
-                    }
-                    stats.settingsCount = settingList.size
-                }
-                if (supplierList.isNotEmpty()) {
-                    supplierList.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.supplierDao().insertAll(chunk) }
-                    }
-                    stats.suppliersCount = supplierList.size
-                }
-                if (purchaseList.isNotEmpty()) {
-                    purchaseList.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.milkPurchaseDao().insertAll(chunk) }
-                    }
-                    stats.purchasesCount = purchaseList.size
-                }
-            }
-
+            val stats = insertAllBackupTables(
+                routes = tables.routes,
+                customers = tables.customers,
+                transactions = tables.transactions,
+                payments = tables.payments,
+                rates = tables.rates,
+                settings = tables.settings,
+                suppliers = tables.suppliers,
+                purchases = tables.purchases
+            )
             Result.success(stats)
         } catch (e: Throwable) {
             Result.failure(e)
         }
     }
 
+    private data class ParsedBackupTables(
+        val routes: MutableList<RouteGroup> = mutableListOf(),
+        val customers: MutableList<Customer> = mutableListOf(),
+        val transactions: MutableList<DailyTransaction> = mutableListOf(),
+        val payments: MutableList<Payment> = mutableListOf(),
+        val rates: MutableList<MilkRate> = mutableListOf(),
+        val settings: MutableList<AppSetting> = mutableListOf(),
+        val suppliers: MutableList<Supplier> = mutableListOf(),
+        val purchases: MutableList<MilkPurchase> = mutableListOf()
+    )
+
+    private fun parseZipEntry(entryName: String, reader: BufferedReader, tables: ParsedBackupTables) {
+        when (entryName) {
+            "route_group.csv" -> parseRouteCsv(reader, tables.routes)
+            "customer.csv" -> parseCustomerCsv(reader, tables.customers)
+            "milk_transaction.csv" -> parseTransactionCsv(reader, tables.transactions)
+            "payment.csv" -> parsePaymentCsv(reader, tables.payments)
+            "global_milk_price.csv" -> parseMilkRateCsv(reader, tables.rates)
+            "app_settings.csv" -> parseAppSettingsCsv(reader, tables.settings)
+            "supplier.csv" -> parseSupplierCsv(reader, tables.suppliers)
+            "milk_purchase.csv" -> parseMilkPurchaseCsv(reader, tables.purchases)
+        }
+    }
+
+    private fun insertAllBackupTables(
+        routes: List<RouteGroup>,
+        customers: List<Customer>,
+        transactions: List<DailyTransaction>,
+        payments: List<Payment>,
+        rates: List<MilkRate>,
+        settings: List<AppSetting>,
+        suppliers: List<Supplier>,
+        purchases: List<MilkPurchase>
+    ): BackupStats {
+        val stats = BackupStats()
+        db.runInTransaction {
+            stats.routesCount = insertInChunks(routes) { db.routeGroupDao().insertAll(it) }
+            stats.customersCount = insertInChunks(customers) { db.customerDao().insertAll(it) }
+            stats.transactionsCount = insertInChunks(transactions) { db.dailyTransactionDao().insertAll(it) }
+            stats.paymentsCount = insertInChunks(payments) { db.paymentDao().insertAll(it) }
+            stats.ratesCount = insertInChunks(rates) { db.milkRateDao().insertAll(it) }
+            stats.settingsCount = insertInChunks(settings) { db.appSettingsDao().insertAll(it) }
+            stats.suppliersCount = insertInChunks(suppliers) { db.supplierDao().insertAll(it) }
+            stats.purchasesCount = insertInChunks(purchases) { db.milkPurchaseDao().insertAll(it) }
+        }
+        return stats
+    }
+
+    private fun <T> insertInChunks(items: List<T>, insertChunk: suspend (List<T>) -> Unit): Int {
+        if (items.isEmpty()) return 0
+        items.chunked(500).forEach { chunk ->
+            kotlinx.coroutines.runBlocking { insertChunk(chunk) }
+        }
+        return items.size
+    }
+
     // -------------------------------------------------------------------------
     // 3. FULL DATABASE JSON BACKUP & RESTORE
     // -------------------------------------------------------------------------
+    /**
+     * Serializes the entire database into a single JSON file and writes to the destination URI.
+     *
+     * @param uri The destination [Uri] chosen by the user.
+     * @return [Result] containing [BackupStats] counts of exported entities.
+     */
     suspend fun exportFullDatabaseToJson(uri: Uri): Result<BackupStats> = withContext(Dispatchers.IO) {
         try {
             val stats = BackupStats()
@@ -445,6 +478,14 @@ class DatabaseBackupManager(
         }
     }
 
+    /**
+     * Serializes the entire database into a JSON [java.io.File] on local disk.
+     *
+     * Typically used for internal automated backups or cloud sync preparation.
+     *
+     * @param file Target file where JSON data will be written.
+     * @return [Result] with [BackupStats] of written records.
+     */
     suspend fun exportFullDatabaseToFile(file: java.io.File): Result<BackupStats> = withContext(Dispatchers.IO) {
         try {
             val stats = BackupStats()
@@ -491,74 +532,44 @@ class DatabaseBackupManager(
         }
     }
 
+    /**
+     * Deserializes and restores the entire database from a local JSON [java.io.File].
+     *
+     * @param file Source file holding the JSON backup.
+     * @return [Result] containing [BackupStats] of restored entities.
+     */
     suspend fun importFullDatabaseFromFile(file: java.io.File): Result<BackupStats> = withContext(Dispatchers.IO) {
         try {
-            val stats = BackupStats()
             val backup: DatabaseBackupJson = BufferedReader(
                 InputStreamReader(file.inputStream(), StandardCharsets.UTF_8), 32768
             ).use { reader ->
                 gson.fromJson(reader, object : TypeToken<DatabaseBackupJson>() {}.type)
             }
 
-            db.runInTransaction {
-                if (backup.routes.isNotEmpty()) {
-                    backup.routes.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.routeGroupDao().insertAll(chunk) }
-                    }
-                    stats.routesCount = backup.routes.size
-                }
-                if (backup.customers.isNotEmpty()) {
-                    backup.customers.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.customerDao().insertAll(chunk) }
-                    }
-                    stats.customersCount = backup.customers.size
-                }
-                if (backup.transactions.isNotEmpty()) {
-                    backup.transactions.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.dailyTransactionDao().insertAll(chunk) }
-                    }
-                    stats.transactionsCount = backup.transactions.size
-                }
-                if (backup.payments.isNotEmpty()) {
-                    backup.payments.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.paymentDao().insertAll(chunk) }
-                    }
-                    stats.paymentsCount = backup.payments.size
-                }
-                if (backup.rates.isNotEmpty()) {
-                    backup.rates.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.milkRateDao().insertAll(chunk) }
-                    }
-                    stats.ratesCount = backup.rates.size
-                }
-                if (backup.settings.isNotEmpty()) {
-                    backup.settings.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.appSettingsDao().insertAll(chunk) }
-                    }
-                    stats.settingsCount = backup.settings.size
-                }
-                if (backup.suppliers.isNotEmpty()) {
-                    backup.suppliers.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.supplierDao().insertAll(chunk) }
-                    }
-                    stats.suppliersCount = backup.suppliers.size
-                }
-                if (backup.purchases.isNotEmpty()) {
-                    backup.purchases.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.milkPurchaseDao().insertAll(chunk) }
-                    }
-                    stats.purchasesCount = backup.purchases.size
-                }
-            }
+            val stats = insertAllBackupTables(
+                routes = backup.routes,
+                customers = backup.customers,
+                transactions = backup.transactions,
+                payments = backup.payments,
+                rates = backup.rates,
+                settings = backup.settings,
+                suppliers = backup.suppliers,
+                purchases = backup.purchases
+            )
             Result.success(stats)
         } catch (e: Throwable) {
             Result.failure(e)
         }
     }
 
+    /**
+     * Deserializes and restores the entire database from a JSON document at the given content [Uri].
+     *
+     * @param uri Source [Uri] pointing to the JSON backup file.
+     * @return [Result] containing [BackupStats] of restored entities.
+     */
     suspend fun importFullDatabaseFromJson(uri: Uri): Result<BackupStats> = withContext(Dispatchers.IO) {
         try {
-            val stats = BackupStats()
             val rawIn = context.contentResolver.openInputStream(uri)
                 ?: return@withContext Result.failure(Exception("Cannot open input stream"))
 
@@ -568,56 +579,16 @@ class DatabaseBackupManager(
                 gson.fromJson(reader, object : TypeToken<DatabaseBackupJson>() {}.type)
             }
 
-            db.runInTransaction {
-                if (backup.routes.isNotEmpty()) {
-                    backup.routes.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.routeGroupDao().insertAll(chunk) }
-                    }
-                    stats.routesCount = backup.routes.size
-                }
-                if (backup.customers.isNotEmpty()) {
-                    backup.customers.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.customerDao().insertAll(chunk) }
-                    }
-                    stats.customersCount = backup.customers.size
-                }
-                if (backup.transactions.isNotEmpty()) {
-                    backup.transactions.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.dailyTransactionDao().insertAll(chunk) }
-                    }
-                    stats.transactionsCount = backup.transactions.size
-                }
-                if (backup.payments.isNotEmpty()) {
-                    backup.payments.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.paymentDao().insertAll(chunk) }
-                    }
-                    stats.paymentsCount = backup.payments.size
-                }
-                if (backup.rates.isNotEmpty()) {
-                    backup.rates.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.milkRateDao().insertAll(chunk) }
-                    }
-                    stats.ratesCount = backup.rates.size
-                }
-                if (backup.settings.isNotEmpty()) {
-                    backup.settings.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.appSettingsDao().insertAll(chunk) }
-                    }
-                    stats.settingsCount = backup.settings.size
-                }
-                if (backup.suppliers.isNotEmpty()) {
-                    backup.suppliers.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.supplierDao().insertAll(chunk) }
-                    }
-                    stats.suppliersCount = backup.suppliers.size
-                }
-                if (backup.purchases.isNotEmpty()) {
-                    backup.purchases.chunked(500).forEach { chunk ->
-                        kotlinx.coroutines.runBlocking { db.milkPurchaseDao().insertAll(chunk) }
-                    }
-                    stats.purchasesCount = backup.purchases.size
-                }
-            }
+            val stats = insertAllBackupTables(
+                routes = backup.routes,
+                customers = backup.customers,
+                transactions = backup.transactions,
+                payments = backup.payments,
+                rates = backup.rates,
+                settings = backup.settings,
+                suppliers = backup.suppliers,
+                purchases = backup.purchases
+            )
             Result.success(stats)
         } catch (e: Throwable) {
             Result.failure(e)
@@ -627,6 +598,12 @@ class DatabaseBackupManager(
     // -------------------------------------------------------------------------
     // 4. SINGLE CSV EXPORTS (Customers & Transactions)
     // -------------------------------------------------------------------------
+    /**
+     * Exports all customers to a single CSV formatted file.
+     *
+     * @param uri Target [Uri] to write CSV content to.
+     * @return [Result] containing the count of exported customers.
+     */
     suspend fun exportCustomersToCsv(uri: Uri): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val customers = db.customerDao().getAllCustomersList()
@@ -634,22 +611,7 @@ class DatabaseBackupManager(
                 BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8), 16384).use { writer ->
                     writer.write("customer_id,customer_name,customer_mobile,route_id_fk,address_detail,default_qty_morning,default_qty_evening,customer_due_balance,sort_order,auto_entry_enabled,seller_id,is_synced,updated_at,remote_id\n")
                     for (c in customers) {
-                        writer.write(
-                            "${c.id ?: ""}," +
-                            "${escapeCsv(c.name)}," +
-                            "${escapeCsv(c.mobile)}," +
-                            "${c.routeGroupId ?: ""}," +
-                            "${escapeCsv(c.address)}," +
-                            "${c.defaultQtyMorning ?: BigDecimal.ZERO}," +
-                            "${c.defaultQtyEvening ?: BigDecimal.ZERO}," +
-                            "${c.currentDue ?: BigDecimal.ZERO}," +
-                            "${c.sortOrder ?: 0}," +
-                            "${if (c.autoEntryEnabled) 1 else 0}," +
-                            "${escapeCsv(c.syncSellerId)}," +
-                            "${c.syncIsSynced ?: 0}," +
-                            "${c.syncUpdatedAt ?: 0}," +
-                            "${c.remoteId ?: ""}\n"
-                        )
+                        writer.write(formatCustomerCsvRow(c))
                     }
                 }
             }
@@ -659,6 +621,12 @@ class DatabaseBackupManager(
         }
     }
 
+    /**
+     * Exports all daily transactions to a single CSV formatted file.
+     *
+     * @param uri Target [Uri] to write CSV content to.
+     * @return [Result] containing the count of exported transactions.
+     */
     suspend fun exportTransactionsToCsv(uri: Uri): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val transactions = db.dailyTransactionDao().getAllTransactionsList()
@@ -666,20 +634,7 @@ class DatabaseBackupManager(
                 BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8), 16384).use { writer ->
                     writer.write("transaction_id,customer_id_fk,transaction_date,transaction_session,transaction_quantity,transaction_amount,transaction_timestamp,transaction_milk_type,seller_id,is_synced,updated_at,remote_id\n")
                     for (t in transactions) {
-                        writer.write(
-                            "${t.transactionId}," +
-                            "${t.customerId}," +
-                            "${escapeCsv(t.date)}," +
-                            "${escapeCsv(t.session)}," +
-                            "${t.quantity ?: BigDecimal.ZERO}," +
-                            "${t.amount ?: BigDecimal.ZERO}," +
-                            "${escapeCsv(t.timestamp)}," +
-                            "${escapeCsv(t.milkType)}," +
-                            "${escapeCsv(t.syncSellerId)}," +
-                            "${t.syncIsSynced ?: 0}," +
-                            "${t.syncUpdatedAt ?: 0}," +
-                            "${t.remoteId ?: ""}\n"
-                        )
+                        writer.write(formatTransactionCsvRow(t))
                     }
                 }
             }
@@ -689,6 +644,12 @@ class DatabaseBackupManager(
         }
     }
 
+    /**
+     * Exports all milk suppliers to a single CSV formatted file.
+     *
+     * @param uri Target [Uri] to write CSV content to.
+     * @return [Result] containing the count of exported suppliers.
+     */
     suspend fun exportSuppliersToCsv(uri: Uri): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val suppliers = db.supplierDao().getAllSuppliersList()
@@ -696,18 +657,7 @@ class DatabaseBackupManager(
                 BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8), 16384).use { writer ->
                     writer.write("supplier_id,supplier_name,supplier_mobile,supplier_address,default_rate,is_active,sort_order,is_synced,updated_at,created_at\n")
                     for (sp in suppliers) {
-                        writer.write(
-                            "${sp.id}," +
-                            "${escapeCsv(sp.name)}," +
-                            "${escapeCsv(sp.mobile)}," +
-                            "${escapeCsv(sp.address)}," +
-                            "${sp.defaultRate}," +
-                            "${sp.isActive}," +
-                            "${sp.sortOrder}," +
-                            "${sp.isSynced}," +
-                            "${sp.updatedAt}," +
-                            "${sp.createdAt}\n"
-                        )
+                        writer.write(formatSupplierCsvRow(sp))
                     }
                 }
             }
@@ -717,6 +667,12 @@ class DatabaseBackupManager(
         }
     }
 
+    /**
+     * Exports all raw milk purchases to a single CSV formatted file.
+     *
+     * @param uri Target [Uri] to write CSV content to.
+     * @return [Result] containing the count of exported purchases.
+     */
     suspend fun exportPurchasesToCsv(uri: Uri): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val purchases = db.milkPurchaseDao().getPurchasesForMonthList("")
@@ -724,21 +680,7 @@ class DatabaseBackupManager(
                 BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8), 16384).use { writer ->
                     writer.write("purchase_id,supplier_id_fk,purchase_date,purchase_session,quantity,price_per_litre,total_amount,is_paid,payment_date,notes,is_synced,updated_at,created_at\n")
                     for (mp in purchases) {
-                        writer.write(
-                            "${mp.id}," +
-                            "${mp.supplierId}," +
-                            "${escapeCsv(mp.purchaseDate)}," +
-                            "${escapeCsv(mp.session)}," +
-                            "${mp.quantity}," +
-                            "${mp.pricePerLitre}," +
-                            "${mp.totalAmount}," +
-                            "${mp.isPaid}," +
-                            "${escapeCsv(mp.paymentDate)}," +
-                            "${escapeCsv(mp.notes)}," +
-                            "${mp.isSynced}," +
-                            "${mp.updatedAt}," +
-                            "${mp.createdAt}\n"
-                        )
+                        writer.write(formatMilkPurchaseCsvRow(mp))
                     }
                 }
             }
@@ -752,125 +694,109 @@ class DatabaseBackupManager(
     // 5. SMART UNIVERSAL IMPORT
     // Detects ZIP, JSON, or CSV file format automatically and imports safely
     // -------------------------------------------------------------------------
+    /**
+     * Inspects the file at [uri], automatically detects whether it is a ZIP archive,
+     * JSON database dump, or a specific table CSV file, and imports it appropriately.
+     *
+     * @param uri The source [Uri] pointing to the backup or CSV file to import.
+     * @return [Result] containing a status message describing the imported items.
+     */
     suspend fun importAnyBackup(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
         try {
-            // First inspect initial bytes to detect format
             val stream = context.contentResolver.openInputStream(uri)
                 ?: return@withContext Result.failure(Exception("Cannot open selected file"))
 
-            val headerBytes = ByteArray(4)
-            val bytesRead = stream.read(headerBytes)
-            stream.close()
-
-            val isZip = bytesRead >= 4 &&
-                    headerBytes[0] == 0x50.toByte() &&
-                    headerBytes[1] == 0x4B.toByte() &&
-                    headerBytes[2] == 0x03.toByte() &&
-                    headerBytes[3] == 0x04.toByte()
-
-            if (isZip) {
-                val res = importAllTablesFromZip(uri)
-                if (res.isSuccess) {
-                    return@withContext Result.success("ZIP Archive restored: ${res.getOrNull()?.summary()}")
-                } else {
-                    return@withContext Result.failure(res.exceptionOrNull() ?: Exception("ZIP import failed"))
-                }
+            if (hasZipMagicBytes(stream)) {
+                return@withContext formatRestoreResult(
+                    importAllTablesFromZip(uri),
+                    "ZIP Archive restored",
+                    "ZIP import failed"
+                )
             }
 
-            // Check if JSON
-            val firstLine = context.contentResolver.openInputStream(uri)?.use {
-                BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)).readLine()?.trim()
-            } ?: ""
-
+            val firstLine = readFirstTrimmedLine(uri)
             if (firstLine.startsWith("{")) {
-                val res = importFullDatabaseFromJson(uri)
-                if (res.isSuccess) {
-                    return@withContext Result.success("JSON Backup restored: ${res.getOrNull()?.summary()}")
-                } else {
-                    return@withContext Result.failure(res.exceptionOrNull() ?: Exception("JSON restore failed"))
-                }
+                return@withContext formatRestoreResult(
+                    importFullDatabaseFromJson(uri),
+                    "JSON Backup restored",
+                    "JSON restore failed"
+                )
             }
 
-            // Otherwise treat as CSV - determine table type by header line
-            val lowerHeader = firstLine.lowercase()
-            when {
-                lowerHeader.contains("group_name") -> {
-                    val list = mutableListOf<RouteGroup>()
-                    context.contentResolver.openInputStream(uri)?.use {
-                        parseRouteCsv(BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)), list)
-                    }
-                    if (list.isNotEmpty()) {
-                        list.chunked(500).forEach { db.routeGroupDao().insertAll(it) }
-                    }
-                    Result.success("Imported ${list.size} routes from CSV")
-                }
-                lowerHeader.contains("customer_name") || lowerHeader.contains("customer") -> {
-                    val list = mutableListOf<Customer>()
-                    context.contentResolver.openInputStream(uri)?.use {
-                        parseCustomerCsv(BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)), list)
-                    }
-                    if (list.isNotEmpty()) {
-                        list.chunked(500).forEach { db.customerDao().insertAll(it) }
-                    }
-                    Result.success("Imported ${list.size} customers from CSV")
-                }
-                lowerHeader.contains("transaction_quantity") || lowerHeader.contains("transaction") -> {
-                    val list = mutableListOf<DailyTransaction>()
-                    context.contentResolver.openInputStream(uri)?.use {
-                        parseTransactionCsv(BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)), list)
-                    }
-                    if (list.isNotEmpty()) {
-                        list.chunked(500).forEach { db.dailyTransactionDao().insertAll(it) }
-                    }
-                    Result.success("Imported ${list.size} transactions from CSV")
-                }
-                lowerHeader.contains("payment_amount") || lowerHeader.contains("payment") -> {
-                    val list = mutableListOf<Payment>()
-                    context.contentResolver.openInputStream(uri)?.use {
-                        parsePaymentCsv(BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)), list)
-                    }
-                    if (list.isNotEmpty()) {
-                        list.chunked(500).forEach { db.paymentDao().insertAll(it) }
-                    }
-                    Result.success("Imported ${list.size} payments from CSV")
-                }
-                lowerHeader.contains("price_per_litre") && !lowerHeader.contains("quantity") -> {
-                    val list = mutableListOf<MilkRate>()
-                    context.contentResolver.openInputStream(uri)?.use {
-                        parseMilkRateCsv(BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)), list)
-                    }
-                    if (list.isNotEmpty()) {
-                        list.chunked(500).forEach { db.milkRateDao().insertAll(it) }
-                    }
-                    Result.success("Imported ${list.size} milk price records from CSV")
-                }
-                lowerHeader.contains("supplier_name") -> {
-                    val list = mutableListOf<Supplier>()
-                    context.contentResolver.openInputStream(uri)?.use {
-                        parseSupplierCsv(BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)), list)
-                    }
-                    if (list.isNotEmpty()) {
-                        list.chunked(500).forEach { db.supplierDao().insertAll(it) }
-                    }
-                    Result.success("Imported ${list.size} suppliers from CSV")
-                }
-                lowerHeader.contains("supplier_id_fk") || (lowerHeader.contains("purchase_date") && lowerHeader.contains("quantity")) -> {
-                    val list = mutableListOf<MilkPurchase>()
-                    context.contentResolver.openInputStream(uri)?.use {
-                        parseMilkPurchaseCsv(BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)), list)
-                    }
-                    if (list.isNotEmpty()) {
-                        list.chunked(500).forEach { db.milkPurchaseDao().insertAll(it) }
-                    }
-                    Result.success("Imported ${list.size} milk purchases from CSV")
-                }
-                else -> {
-                    Result.failure(Exception("Unrecognized CSV format or unsupported file type"))
-                }
-            }
+            importCsvByHeader(uri, firstLine.lowercase())
         } catch (e: Throwable) {
             Result.failure(e)
         }
+    }
+
+    private fun hasZipMagicBytes(stream: InputStream): Boolean {
+        val headerBytes = ByteArray(4)
+        val bytesRead = stream.use { it.read(headerBytes) }
+        return bytesRead >= 4 &&
+            headerBytes[0] == 0x50.toByte() &&
+            headerBytes[1] == 0x4B.toByte() &&
+            headerBytes[2] == 0x03.toByte() &&
+            headerBytes[3] == 0x04.toByte()
+    }
+
+    private fun readFirstTrimmedLine(uri: Uri): String {
+        return context.contentResolver.openInputStream(uri)?.use {
+            BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)).readLine()?.trim()
+        } ?: ""
+    }
+
+    private fun formatRestoreResult(
+        res: Result<BackupStats>,
+        successPrefix: String,
+        failureMessage: String
+    ): Result<String> {
+        return if (res.isSuccess) {
+            Result.success("$successPrefix: ${res.getOrNull()?.summary()}")
+        } else {
+            Result.failure(res.exceptionOrNull() ?: Exception(failureMessage))
+        }
+    }
+
+    private suspend fun importCsvByHeader(uri: Uri, lowerHeader: String): Result<String> {
+        return when {
+            lowerHeader.contains("group_name") ->
+                importSingleCsv(uri, "routes", ::parseRouteCsv) { db.routeGroupDao().insertAll(it) }
+            lowerHeader.contains("customer_name") || lowerHeader.contains("customer") ->
+                importSingleCsv(uri, "customers", ::parseCustomerCsv) { db.customerDao().insertAll(it) }
+            lowerHeader.contains("transaction_quantity") || lowerHeader.contains("transaction") ->
+                importSingleCsv(uri, "transactions", ::parseTransactionCsv) { db.dailyTransactionDao().insertAll(it) }
+            lowerHeader.contains("payment_amount") || lowerHeader.contains("payment") ->
+                importSingleCsv(uri, "payments", ::parsePaymentCsv) { db.paymentDao().insertAll(it) }
+            lowerHeader.contains("price_per_litre") && !lowerHeader.contains("quantity") ->
+                importSingleCsv(uri, "milk price records", ::parseMilkRateCsv) { db.milkRateDao().insertAll(it) }
+            lowerHeader.contains("supplier_name") ->
+                importSingleCsv(uri, "suppliers", ::parseSupplierCsv) { db.supplierDao().insertAll(it) }
+            isMilkPurchaseHeader(lowerHeader) ->
+                importSingleCsv(uri, "milk purchases", ::parseMilkPurchaseCsv) { db.milkPurchaseDao().insertAll(it) }
+            else ->
+                Result.failure(Exception("Unrecognized CSV format or unsupported file type"))
+        }
+    }
+
+    private fun isMilkPurchaseHeader(lowerHeader: String): Boolean {
+        return lowerHeader.contains("supplier_id_fk") ||
+            (lowerHeader.contains("purchase_date") && lowerHeader.contains("quantity"))
+    }
+
+    private suspend fun <T> importSingleCsv(
+        uri: Uri,
+        label: String,
+        parser: (BufferedReader, MutableList<T>) -> Unit,
+        insertAll: suspend (List<T>) -> Unit
+    ): Result<String> {
+        val list = mutableListOf<T>()
+        context.contentResolver.openInputStream(uri)?.use {
+            parser(BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)), list)
+        }
+        if (list.isNotEmpty()) {
+            list.chunked(500).forEach { insertAll(it) }
+        }
+        return Result.success("Imported ${list.size} $label from CSV")
     }
 
     // -------------------------------------------------------------------------
@@ -888,36 +814,46 @@ class DatabaseBackupManager(
 
     private fun parseCsvLine(line: String): List<String> {
         val result = mutableListOf<String>()
-        var cur = StringBuilder()
+        val cur = StringBuilder()
         var inQuotes = false
         var i = 0
         while (i < line.length) {
-            val c = line[i]
             if (inQuotes) {
-                if (c == '"') {
-                    if (i + 1 < line.length && line[i + 1] == '"') {
-                        cur.append('"')
-                        i++
-                    } else {
-                        inQuotes = false
-                    }
-                } else {
-                    cur.append(c)
-                }
+                val (nextIndex, stillInQuotes) = consumeQuotedCsvChar(line, i, cur)
+                i = nextIndex
+                inQuotes = stillInQuotes
             } else {
-                if (c == '"') {
-                    inQuotes = true
-                } else if (c == ',') {
-                    result.add(cur.toString().trim())
-                    cur = StringBuilder()
-                } else {
-                    cur.append(c)
-                }
+                inQuotes = consumeUnquotedCsvChar(line[i], cur, result)
             }
             i++
         }
         result.add(cur.toString().trim())
         return result
+    }
+
+    private fun consumeQuotedCsvChar(line: String, index: Int, cur: StringBuilder): Pair<Int, Boolean> {
+        val c = line[index]
+        if (c != '"') {
+            cur.append(c)
+            return index to true
+        }
+        if (index + 1 < line.length && line[index + 1] == '"') {
+            cur.append('"')
+            return (index + 1) to true
+        }
+        return index to false
+    }
+
+    private fun consumeUnquotedCsvChar(c: Char, cur: StringBuilder, result: MutableList<String>): Boolean {
+        when (c) {
+            '"' -> return true
+            ',' -> {
+                result.add(cur.toString().trim())
+                cur.setLength(0)
+            }
+            else -> cur.append(c)
+        }
+        return false
     }
 
     private fun parseRouteCsv(reader: BufferedReader, out: MutableList<RouteGroup>) {

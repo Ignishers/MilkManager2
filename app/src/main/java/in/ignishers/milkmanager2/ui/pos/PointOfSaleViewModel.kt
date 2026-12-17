@@ -551,56 +551,8 @@ class PointOfSaleViewModel(
             paymentRepository.getPaymentsByDateRange(custId, startDate, endDate)
         }
 
-        val postMonthPays = if (isLastMonth && endDate.isNotEmpty()) {
-            try {
-                val nextStart = LocalDate.parse(endDate).plusDays(1).toString()
-                val todayStr = _currentDate.value
-                if (nextStart <= todayStr) {
-                    paymentRepository.getPaymentsByDateRange(custId, nextStart, todayStr)
-                } else {
-                    emptyList()
-                }
-            } catch (_: Exception) {
-                emptyList()
-            }
-        } else {
-            emptyList()
-        }
-
-        // Determine all months in the selected range
-        val sortedMonths = if (startDate.length >= 7 && endDate.length >= 7) {
-            try {
-                val startYm = YearMonth.parse(startDate.substring(0, 7))
-                val endYm = YearMonth.parse(endDate.substring(0, 7))
-                val list = mutableListOf<String>()
-                var curr = startYm
-                while (!curr.isAfter(endYm)) {
-                    list.add(curr.toString())
-                    curr = curr.plusMonths(1)
-                }
-                if (list.isEmpty()) {
-                    list.add(startYm.toString())
-                }
-                list
-            } catch (_: Exception) {
-                val monthKeys = mutableSetOf<String>()
-                transList.forEach { t -> t.date?.takeIf { it.length >= 7 }?.let { monthKeys.add(it.substring(0, 7)) } }
-                payList.forEach { p -> p.date?.takeIf { it.length >= 7 }?.let { monthKeys.add(it.substring(0, 7)) } }
-                if (monthKeys.isEmpty()) {
-                    monthKeys.add(_currentDate.value.substring(0, 7))
-                }
-                monthKeys.sorted()
-            }
-        } else {
-            val monthKeys = mutableSetOf<String>()
-            transList.forEach { t -> t.date?.takeIf { it.length >= 7 }?.let { monthKeys.add(it.substring(0, 7)) } }
-            payList.forEach { p -> p.date?.takeIf { it.length >= 7 }?.let { monthKeys.add(it.substring(0, 7)) } }
-            if (monthKeys.isEmpty()) {
-                val defaultKey = if (startDate.length >= 7) startDate.substring(0, 7) else _currentDate.value.substring(0, 7)
-                monthKeys.add(defaultKey)
-            }
-            monthKeys.sorted()
-        }
+        val postMonthPays = fetchPostMonthPayments(custId, endDate, isLastMonth)
+        val sortedMonths = resolveStatementMonths(startDate, endDate, transList, payList)
         val monthDataList = mutableListOf<MonthStatementData>()
 
         // Calculate initial opening balance for first month in range
@@ -615,59 +567,17 @@ class PointOfSaleViewModel(
         val monthFormatter = DateTimeFormatter.ofPattern("MMMM yyyy")
 
         for (mKey in sortedMonths) {
-            val monthDate = try { LocalDate.parse("$mKey-01") } catch (_: Exception) { LocalDate.now() }
-            val mTitle = monthDate.format(monthFormatter)
-            val daysInMonth = monthDate.lengthOfMonth()
-
-            val mTrans = transList.filter { it.date?.startsWith(mKey) == true }
-            val mPays = payList.filter { it.date?.startsWith(mKey) == true }
-
-            val days = (1..daysInMonth).map { dayNum ->
-                val dayStr = String.format("%02d", dayNum)
-                val fullDate = "$mKey-$dayStr"
-                val dTrans = mTrans.filter { it.date == fullDate }
-                val dPays = mPays.filter { it.date == fullDate }
-
-                val morn = dTrans.filter { it.session.equals("Morning", ignoreCase = true) }
-                val eve = dTrans.filter { it.session.equals("Evening", ignoreCase = true) }
-
-                DayStatementItem(
-                    day = dayNum,
-                    date = fullDate,
-                    mornQty = morn.sumOf { it.quantity ?: BigDecimal.ZERO }.cleanDecimal(),
-                    mornAmt = morn.sumOf { it.amount ?: BigDecimal.ZERO }.cleanDecimal(),
-                    eveQty = eve.sumOf { it.quantity ?: BigDecimal.ZERO }.cleanDecimal(),
-                    eveAmt = eve.sumOf { it.amount ?: BigDecimal.ZERO }.cleanDecimal(),
-                    paymentAmt = dPays.sumOf { it.amount }.cleanDecimal()
-                )
-            }
-
-            val totalMilk = days.sumOf { it.mornQty + it.eveQty }.cleanDecimal()
-            val totalBill = days.sumOf { it.mornAmt + it.eveAmt }.cleanDecimal()
-            val paidInMonth = days.sumOf { it.paymentAmt }.cleanDecimal()
-
             val postPaysForThisMonth = if (isLastMonth && mKey == sortedMonths.last()) postMonthPays else emptyList()
-            val postPaidTotal = postPaysForThisMonth.sumOf { it.amount }.cleanDecimal()
-
-            val finalDue = runningOpening.add(totalBill).subtract(paidInMonth).subtract(postPaidTotal).cleanDecimal()
-            val isPaid = finalDue <= BigDecimal.ZERO
-
-            monthDataList.add(
-                MonthStatementData(
-                    monthTitle = mTitle,
-                    monthKey = mKey,
-                    days = days,
-                    openingBalance = runningOpening,
-                    totalMilk = totalMilk,
-                    totalBill = totalBill,
-                    paidInMonth = paidInMonth,
-                    postMonthPayments = postPaysForThisMonth,
-                    finalDue = finalDue,
-                    isPaid = isPaid
-                )
+            val monthStatement = buildMonthStatement(
+                mKey = mKey,
+                monthFormatter = monthFormatter,
+                transList = transList,
+                payList = payList,
+                runningOpening = runningOpening,
+                postPaysForThisMonth = postPaysForThisMonth
             )
-
-            runningOpening = runningOpening.add(totalBill).subtract(paidInMonth).cleanDecimal()
+            monthDataList.add(monthStatement)
+            runningOpening = runningOpening.add(monthStatement.totalBill).subtract(monthStatement.paidInMonth).cleanDecimal()
         }
 
         val overallFinalDue = (monthDataList.lastOrNull()?.finalDue ?: cust.currentDue ?: BigDecimal.ZERO).cleanDecimal()
@@ -680,6 +590,109 @@ class PointOfSaleViewModel(
             allTransactions = transList,
             allPayments = payList,
             postMonthPayments = postMonthPays
+        )
+    }
+
+    private suspend fun fetchPostMonthPayments(
+        custId: Long,
+        endDate: String,
+        isLastMonth: Boolean
+    ): List<Payment> {
+        if (!isLastMonth || endDate.isEmpty()) return emptyList()
+        return try {
+            val nextStart = LocalDate.parse(endDate).plusDays(1).toString()
+            val todayStr = _currentDate.value
+            if (nextStart <= todayStr) {
+                paymentRepository.getPaymentsByDateRange(custId, nextStart, todayStr)
+            } else {
+                emptyList()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun resolveStatementMonths(
+        startDate: String,
+        endDate: String,
+        transList: List<DailyTransaction>,
+        payList: List<Payment>
+    ): List<String> {
+        if (startDate.length >= 7 && endDate.length >= 7) {
+            try {
+                val startYm = YearMonth.parse(startDate.substring(0, 7))
+                val endYm = YearMonth.parse(endDate.substring(0, 7))
+                val list = mutableListOf<String>()
+                var curr = startYm
+                while (!curr.isAfter(endYm)) {
+                    list.add(curr.toString())
+                    curr = curr.plusMonths(1)
+                }
+                return list.ifEmpty { listOf(startYm.toString()) }
+            } catch (_: Exception) {
+                // Fall back to distinct months present in records
+            }
+        }
+        val monthKeys = mutableSetOf<String>()
+        transList.mapNotNull { it.date?.takeIf { d -> d.length >= 7 }?.substring(0, 7) }.forEach { monthKeys.add(it) }
+        payList.mapNotNull { it.date.takeIf { d -> d.length >= 7 }?.substring(0, 7) }.forEach { monthKeys.add(it) }
+        if (monthKeys.isEmpty()) {
+            val defaultKey = if (startDate.length >= 7) startDate.substring(0, 7) else _currentDate.value.substring(0, 7)
+            monthKeys.add(defaultKey)
+        }
+        return monthKeys.sorted()
+    }
+
+    private fun buildMonthStatement(
+        mKey: String,
+        monthFormatter: DateTimeFormatter,
+        transList: List<DailyTransaction>,
+        payList: List<Payment>,
+        runningOpening: BigDecimal,
+        postPaysForThisMonth: List<Payment>
+    ): MonthStatementData {
+        val monthDate = try { LocalDate.parse("$mKey-01") } catch (_: Exception) { LocalDate.now() }
+        val mTitle = monthDate.format(monthFormatter)
+        val daysInMonth = monthDate.lengthOfMonth()
+
+        val mTrans = transList.filter { it.date?.startsWith(mKey) == true }
+        val mPays = payList.filter { it.date.startsWith(mKey) }
+
+        val days = (1..daysInMonth).map { dayNum ->
+            val fullDate = "$mKey-${String.format("%02d", dayNum)}"
+            val dTrans = mTrans.filter { it.date == fullDate }
+            val dPays = mPays.filter { it.date == fullDate }
+            val morn = dTrans.filter { it.session.equals("Morning", ignoreCase = true) }
+            val eve = dTrans.filter { it.session.equals("Evening", ignoreCase = true) }
+
+            DayStatementItem(
+                day = dayNum,
+                date = fullDate,
+                mornQty = morn.sumOf { it.quantity ?: BigDecimal.ZERO }.cleanDecimal(),
+                mornAmt = morn.sumOf { it.amount ?: BigDecimal.ZERO }.cleanDecimal(),
+                eveQty = eve.sumOf { it.quantity ?: BigDecimal.ZERO }.cleanDecimal(),
+                eveAmt = eve.sumOf { it.amount ?: BigDecimal.ZERO }.cleanDecimal(),
+                paymentAmt = dPays.sumOf { it.amount }.cleanDecimal()
+            )
+        }
+
+        val totalMilk = days.sumOf { it.mornQty + it.eveQty }.cleanDecimal()
+        val totalBill = days.sumOf { it.mornAmt + it.eveAmt }.cleanDecimal()
+        val paidInMonth = days.sumOf { it.paymentAmt }.cleanDecimal()
+        val postPaidTotal = postPaysForThisMonth.sumOf { it.amount }.cleanDecimal()
+        val finalDue = runningOpening.add(totalBill).subtract(paidInMonth).subtract(postPaidTotal).cleanDecimal()
+
+        return MonthStatementData(
+            monthTitle = mTitle,
+            monthKey = mKey,
+            days = days,
+            openingBalance = runningOpening,
+            totalMilk = totalMilk,
+            totalBill = totalBill,
+            paidInMonth = paidInMonth,
+            postMonthPayments = postPaysForThisMonth,
+            finalDue = finalDue,
+            isPaid = finalDue <= BigDecimal.ZERO
         )
     }
 }

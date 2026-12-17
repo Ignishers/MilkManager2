@@ -330,11 +330,38 @@ class PDFGenerator(
         monthPays: List<Payment>,
         startBal: Double
     ) {
-        // --- 10-20% Visibility Watermark ---
         drawWatermark(canvas)
+        val monthDate = try { LocalDate.parse("$monthKey-01") } catch (_: Exception) { LocalDate.now() }
+        drawPageHeader(canvas, monthDate)
 
-        // --- HEADER ---
-        // App/Shop Title inside a rounded box
+        // --- TABLE ---
+        val tableTop = 90f
+        val rowHeight = 28.5f
+        val headerHeight = 20f
+        val colWidths = floatArrayOf(24f, 64f, 64f, 46f)
+        val halfWidth = (PAGE_WIDTH - 2 * MARGIN) / 2f
+        val midX = MARGIN + halfWidth
+
+        fillPaint.color = colorPrimary
+        canvas.drawRect(MARGIN, tableTop, PAGE_WIDTH - MARGIN, tableTop + headerHeight, fillPaint)
+        val headerY = tableTop + 13.5f
+        drawRowHeaders(canvas, headerY, MARGIN, colWidths)
+        drawRowHeaders(canvas, headerY, midX, colWidths)
+
+        val daysInMonth = monthDate.lengthOfMonth()
+        val days = populateMonthDays(monthTrans, monthPays)
+        val rowsStartY = tableTop + headerHeight
+        val tableBottom = drawMonthTableRows(canvas, days, daysInMonth, rowsStartY, rowHeight, halfWidth, colWidths)
+
+        canvas.drawRect(MARGIN, tableTop, PAGE_WIDTH - MARGIN, tableBottom, borderPaint)
+        canvas.drawLine(midX, tableTop, midX, tableBottom, centerDividerPaint)
+        drawColumnDividers(canvas, tableTop, tableBottom, MARGIN, colWidths)
+        drawColumnDividers(canvas, tableTop, tableBottom, midX, colWidths)
+
+        drawSummarySection(canvas, days, daysInMonth, startBal, tableBottom + 8f, midX)
+    }
+
+    private fun drawPageHeader(canvas: Canvas, monthDate: LocalDate) {
         fillPaint.color = colorBgAlt
         canvas.drawRoundRect(MARGIN, 10f, PAGE_WIDTH - MARGIN, 40f, 6f, 6f, fillPaint)
         canvas.drawRoundRect(MARGIN, 10f, PAGE_WIDTH - MARGIN, 40f, 6f, 6f, borderPaint)
@@ -343,8 +370,7 @@ class PDFGenerator(
         val infoLabelPaint = Paint(boldTextPaint).apply { textSize = 9.5f }
         val infoValuePaint = Paint(textPaint).apply { textSize = 9.2f }
 
-        var y = 53f
-        // Customer Info (Left)
+        val y = 53f
         val rawCustName = customer.name ?: "N/A"
         val custName = if (rawCustName.length > 24) rawCustName.take(22) + "..." else rawCustName
         canvas.drawText("Customer: $custName", MARGIN + 4f, y, infoLabelPaint)
@@ -353,10 +379,7 @@ class PDFGenerator(
         val addr = if (rawAddr.length > 26) rawAddr.take(24) + "..." else rawAddr
         canvas.drawText("Address: $addr", MARGIN + 4f, y + 28f, infoValuePaint)
 
-        // Month Info (Right)
-        val monthDate = try { LocalDate.parse("$monthKey-01") } catch (_: Exception) { LocalDate.now() }
         val monthTitle = monthDate.format(monthHeaderFormatter)
-
         val rightAlign = Paint(boldTextPaint).apply {
             textAlign = Paint.Align.RIGHT
             textSize = 10.8f
@@ -371,102 +394,75 @@ class PDFGenerator(
             color = if ((customer.currentDue ?: java.math.BigDecimal.ZERO) > java.math.BigDecimal.ZERO) colorRed else colorGreen
         }
         canvas.drawText("Current Due: ₹${formatAmt(customer.currentDue?.toDouble() ?: 0.0)}", PAGE_WIDTH - MARGIN - 4f, y + 28f, totalDueRight)
+    }
 
-        // --- TABLE ---
-        y = 90f
-        val tableTop = y
-        val rowHeight = 28.5f
-        val headerHeight = 20f
-
-        // 4 Columns per side: Date (24), Morning (64), Evening (64), Payment (46) = 198f
-        val colWidths = floatArrayOf(24f, 64f, 64f, 46f)
-        val halfWidth = (PAGE_WIDTH - 2 * MARGIN) / 2f
-
-        // Draw Header Bg
-        fillPaint.color = colorPrimary
-        canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + headerHeight, fillPaint)
-
-        // Draw Header Text
-        val headerY = y + 13.5f
-        drawRowHeaders(canvas, headerY, MARGIN, colWidths)
-        drawRowHeaders(canvas, headerY, MARGIN + halfWidth, colWidths)
-
-        y += headerHeight
-
-        // Prepare Day Data for up to 31 days
-        val daysInMonth = monthDate.lengthOfMonth()
+    private fun populateMonthDays(
+        monthTrans: List<DailyTransaction>,
+        monthPays: List<Payment>
+    ): Array<DayData> {
         val days = Array(32) { DayData() }
-
-        // Fill milk transactions with separation of Regular and Extra
         for (t in monthTrans) {
-            val dateStr = t.date ?: continue
-            if (dateStr.length < 10) continue
-            val dayOfMonth = dateStr.substring(8, 10).toIntOrNull() ?: continue
-            if (dayOfMonth in 1..31) {
-                val d = days[dayOfMonth]
-                val amt = t.amount?.toDouble() ?: 0.0
-                val qty = t.quantity?.toDouble() ?: 0.0
-                val s = if (t.session.equals("Evening", ignoreCase = true)) d.eve else d.morn
-                if (t.milkType.equals("Extra", ignoreCase = true)) {
-                    s.extraQ += qty
-                    s.extraA += amt
-                } else {
-                    s.regQ += qty
-                    s.regA += amt
-                }
+            val dayOfMonth = extractDayOfMonth(t.date) ?: continue
+            val d = days[dayOfMonth]
+            val amt = t.amount?.toDouble() ?: 0.0
+            val qty = t.quantity?.toDouble() ?: 0.0
+            val s = if (t.session.equals("Evening", ignoreCase = true)) d.eve else d.morn
+            if (t.milkType.equals("Extra", ignoreCase = true)) {
+                s.extraQ += qty
+                s.extraA += amt
+            } else {
+                s.regQ += qty
+                s.regA += amt
             }
         }
-
-        // Fill payments in month
         for (p in monthPays) {
-            val dateStr = p.date ?: continue
-            if (dateStr.length < 10) continue
-            val dayOfMonth = dateStr.substring(8, 10).toIntOrNull() ?: continue
-            if (dayOfMonth in 1..31) {
-                days[dayOfMonth].payA += p.amount.toDouble()
-            }
+            val dayOfMonth = extractDayOfMonth(p.date) ?: continue
+            days[dayOfMonth].payA += p.amount.toDouble()
         }
+        return days
+    }
 
-        // Draw Rows (1..16 on Left, 17..31 on Right)
+    private fun extractDayOfMonth(dateStr: String?): Int? {
+        if (dateStr == null || dateStr.length < 10) return null
+        return dateStr.substring(8, 10).toIntOrNull()?.takeIf { it in 1..31 }
+    }
+
+    private fun drawMonthTableRows(
+        canvas: Canvas,
+        days: Array<DayData>,
+        daysInMonth: Int,
+        startY: Float,
+        rowHeight: Float,
+        halfWidth: Float,
+        colWidths: FloatArray
+    ): Float {
         val maxRows = 16
         for (i in 1..maxRows) {
-            val rowY = y + (i - 1) * rowHeight
-
-            // Alternate row background
+            val rowY = startY + (i - 1) * rowHeight
             if (i % 2 == 0) {
                 fillPaint.color = colorBgAlt
                 canvas.drawRect(MARGIN, rowY, PAGE_WIDTH - MARGIN, rowY + rowHeight, fillPaint)
             }
-
-            // Left side: Day i
             drawDayCell(canvas, days[i], i, rowY, MARGIN, colWidths)
-
-            // Right side: Day i + 16
             val rightDay = i + 16
             if (rightDay <= daysInMonth) {
                 drawDayCell(canvas, days[rightDay], rightDay, rowY, MARGIN + halfWidth, colWidths)
             } else {
                 drawEmptyDayCell(canvas, rowY, MARGIN + halfWidth, colWidths)
             }
-
-            // Row separator
             canvas.drawLine(MARGIN, rowY + rowHeight, PAGE_WIDTH - MARGIN, rowY + rowHeight, borderPaint)
         }
+        return startY + maxRows * rowHeight
+    }
 
-        val tableBottom = y + maxRows * rowHeight
-
-        // Outer border & Center split divider
-        canvas.drawRect(MARGIN, tableTop, PAGE_WIDTH - MARGIN, tableBottom, borderPaint)
-        val midX = MARGIN + halfWidth
-        canvas.drawLine(midX, tableTop, midX, tableBottom, centerDividerPaint)
-
-        // Draw column vertical dividers
-        drawColumnDividers(canvas, tableTop, tableBottom, MARGIN, colWidths)
-        drawColumnDividers(canvas, tableTop, tableBottom, midX, colWidths)
-
-        // --- SUMMARY SECTION ---
-        y = tableBottom + 8f
-
+    private fun drawSummarySection(
+        canvas: Canvas,
+        days: Array<DayData>,
+        daysInMonth: Int,
+        startBal: Double,
+        sumBoxTop: Float,
+        midX: Float
+    ) {
         var totalMilk = 0.0
         var totalBill = 0.0
         var totalPayInMonth = 0.0
@@ -481,13 +477,11 @@ class PDFGenerator(
         val postMonthTotal = postMonthPayments.sumOf { it.amount.toDouble() }
         val finalDue = monthBalance - postMonthTotal
 
-        val sumBoxTop = y
         val sumBoxHeight = if (postMonthTotal > 0) 124f else 108f
         fillPaint.color = colorBgAlt
         canvas.drawRoundRect(MARGIN, sumBoxTop, PAGE_WIDTH - MARGIN, sumBoxTop + sumBoxHeight, 6f, 6f, fillPaint)
         canvas.drawRoundRect(MARGIN, sumBoxTop, PAGE_WIDTH - MARGIN, sumBoxTop + sumBoxHeight, 6f, 6f, borderPaint)
 
-        // Summary Header Strip
         fillPaint.color = colorPrimary
         canvas.drawRoundRect(MARGIN, sumBoxTop, PAGE_WIDTH - MARGIN, sumBoxTop + 20f, 6f, 6f, fillPaint)
         canvas.drawRect(MARGIN, sumBoxTop + 12f, PAGE_WIDTH - MARGIN, sumBoxTop + 20f, fillPaint)
@@ -499,7 +493,7 @@ class PDFGenerator(
         val sumValPaint = Paint(textPaint).apply { textSize = 9.5f; typeface = typefaceExtraBold }
         val sumAmtPaint = Paint(amountPaint).apply { textSize = 9.5f; typeface = typefaceExtraBold }
 
-        y = sumBoxTop + 36f
+        var y = sumBoxTop + 36f
         val col1X = MARGIN + 8f
         val col2X = midX + 8f
 
@@ -519,8 +513,7 @@ class PDFGenerator(
 
         if (postMonthTotal > 0) {
             y += 17f
-            val lastPay = postMonthPayments.lastOrNull()
-            val payDateStr = lastPay?.date ?: "Next Month"
+            val payDateStr = postMonthPayments.lastOrNull()?.date ?: "Next Month"
             canvas.drawText("Next Month Pay:", col1X, y, sumLabelPaint)
             val postPayPaint = Paint(sumAmtPaint).apply { color = colorGreen }
             canvas.drawText(String.format(java.util.Locale.US, "- ₹ %.2f (%s)", postMonthTotal, payDateStr), col1X + 88f, y, postPayPaint)
@@ -539,14 +532,9 @@ class PDFGenerator(
         }
         canvas.drawText(String.format(java.util.Locale.US, "₹ %.2f", finalDue), col1X + 72f, y + 5f, finalAmtPaint)
 
-        // Status Stamp: [ PAID ] or [ PENDING ]
         val stampText = if (finalDue <= 0.0) "PAID" else "PENDING"
         val stampColor = if (finalDue <= 0.0) colorGreen else colorRed
-
-        val stampBoxPaint = Paint(borderPaint).apply {
-            color = stampColor
-            strokeWidth = 1.5f
-        }
+        val stampBoxPaint = Paint(borderPaint).apply { color = stampColor; strokeWidth = 1.5f }
         val stampTextPaint = Paint(boldTextPaint).apply {
             color = stampColor
             textSize = 10.5f
@@ -559,7 +547,6 @@ class PDFGenerator(
         canvas.drawRoundRect(stampLeft, stampTop, stampRight, stampTop + 18f, 3f, 3f, stampBoxPaint)
         canvas.drawText(stampText, (stampLeft + stampRight) / 2f, stampTop + 12.8f, stampTextPaint)
 
-        // Watermark Footer
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = colorTextLight
             textSize = 8.5f

@@ -1,6 +1,7 @@
 package `in`.ignishers.milkmanager2.ui.pos
 
 import android.app.DatePickerDialog
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -116,12 +119,10 @@ fun PointOfSaleScreen(
     val currentMonthBill by viewModel.currentMonthBill.collectAsState()
     val lastMonthDue by viewModel.lastMonthDue.collectAsState()
 
-    var showQuickMenu by remember { mutableStateOf(false) }
     var showManualEntrySheet by remember { mutableStateOf(false) }
     var showPaymentDialog by remember { mutableStateOf(false) }
     var itemToDelete by remember { mutableStateOf<TodayHistoryItem?>(null) }
 
-    var showOverflowMenu by remember { mutableStateOf(false) }
     var showDefaultQtyDialog by remember { mutableStateOf(false) }
     var showBillDialog by remember { mutableStateOf(false) }
     var statementPreviewData by remember { mutableStateOf<BillReportData?>(null) }
@@ -135,106 +136,24 @@ fun PointOfSaleScreen(
             if (report != null) {
                 statementPreviewData = report
             } else {
-                Toast.makeText(context, context.getString(R.string.could_not_load_bill, ym.format(DateTimeFormatter.ofPattern("MMMM yyyy"))), Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.could_not_load_bill, ym.format(DateTimeFormatter.ofPattern("MMMM yyyy"))),
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                modifier = Modifier.padding(vertical = 4.dp),
-                title = {
-                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                        Text(
-                            text = customer?.name ?: "Loading...",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (customer?.currentDue != null && customer?.currentDue!! > BigDecimal.ZERO) {
-                            Text(
-                                text = "Due: ₹${customer?.currentDue?.toCleanString() ?: "0"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.errorContainer
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
-                },
-                actions = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(end = 4.dp)
-                    ) {
-                        Text(
-                            text = "Auto",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Switch(
-                            checked = customer?.autoEntryEnabled == true,
-                            onCheckedChange = { enabled ->
-                                viewModel.toggleCustomerAutoEntry(enabled)
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.primary,
-                                checkedTrackColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedBorderColor = MaterialTheme.colorScheme.onPrimary,
-                                uncheckedThumbColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f),
-                                uncheckedTrackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.2f),
-                                uncheckedBorderColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.5f)
-                            )
-                        )
-                    }
-
-                    // Three dots overflow menu
-                    Box {
-                        IconButton(onClick = { showOverflowMenu = true }) {
-                            Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = stringResource(R.string.options),
-                                tint = MaterialTheme.colorScheme.onPrimary
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.default_quantity), fontWeight = FontWeight.Medium) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showDefaultQtyDialog = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.bill_current_month), fontWeight = FontWeight.Medium) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    openBillForMonth(YearMonth.now())
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.custom_statement_reports), fontWeight = FontWeight.Medium) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showBillDialog = true
-                                }
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
-                )
+            PosTopBar(
+                customer = customer,
+                onBack = onBack,
+                onToggleAutoEntry = { viewModel.toggleCustomerAutoEntry(it) },
+                onOpenDefaultQty = { showDefaultQtyDialog = true },
+                onOpenCurrentMonthBill = { openBillForMonth(YearMonth.now()) },
+                onOpenCustomBill = { showBillDialog = true }
             )
         }
     ) { paddingValues ->
@@ -256,28 +175,12 @@ fun PointOfSaleScreen(
                 .padding(paddingValues)
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
-                        onDragStart = {
-                            totalDragX = 0f
-                        },
+                        onDragStart = { totalDragX = 0f },
                         onDragEnd = {
-                            if (totalDragX < -swipeThreshold) {
-                                // Left swipe -> Next Customer in route
-                                val msgResId = viewModel.navigateCustomer(isNext = true)
-                                if (msgResId != null) {
-                                    Toast.makeText(context, context.getString(msgResId), Toast.LENGTH_SHORT).show()
-                                }
-                            } else if (totalDragX > swipeThreshold) {
-                                // Right swipe -> Previous Customer in route
-                                val msgResId = viewModel.navigateCustomer(isNext = false)
-                                if (msgResId != null) {
-                                    Toast.makeText(context, context.getString(msgResId), Toast.LENGTH_SHORT).show()
-                                }
-                            }
+                            handleCustomerRouteSwipe(totalDragX, swipeThreshold, viewModel, context)
                             totalDragX = 0f
                         },
-                        onDragCancel = {
-                            totalDragX = 0f
-                        },
+                        onDragCancel = { totalDragX = 0f },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             totalDragX += dragAmount
@@ -292,484 +195,50 @@ fun PointOfSaleScreen(
                     .padding(screenPadding),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-            // Customer Due & Balance Info Card
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-            ) {
-                Column(modifier = Modifier.padding(if (isCompactScreen) 12.dp else 16.dp)) {
-                    // Mobile No & Total Due Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(stringResource(R.string.mobile_no), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                text = customer?.mobile?.takeIf { it.isNotBlank() } ?: "-",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(stringResource(R.string.total_due), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                text = "₹${(customer?.currentDue ?: BigDecimal.ZERO).toCleanString()}",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if ((customer?.currentDue ?: BigDecimal.ZERO) > BigDecimal.ZERO) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 10.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-
-                    // Last Month Due, Bill Button & Pay Button Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Text(stringResource(R.string.last_month_due), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                text = if (lastMonthDue > BigDecimal.ZERO) "₹${lastMonthDue.toCleanString()}" else "₹0",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (lastMonthDue > BigDecimal.ZERO) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(
-                                onClick = { openBillForMonth(YearMonth.now()) },
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = if (isCompactScreen) 10.dp else 12.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DateRange,
-                                    contentDescription = stringResource(R.string.bill),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.bill), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-                            Button(
-                                onClick = { showPaymentDialog = true },
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = if (isCompactScreen) 12.dp else 16.dp, vertical = 6.dp)
-                            ) {
-                                Text(stringResource(R.string.pay), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Session Segmented Buttons
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SessionButton(
-                    text = stringResource(R.string.morning),
-                    isSelected = session == "Morning",
-                    onClick = { viewModel.setSession("Morning") },
-                    modifier = Modifier.weight(1f)
+                CustomerBalanceCard(
+                    customer = customer,
+                    lastMonthDue = lastMonthDue,
+                    isCompactScreen = isCompactScreen,
+                    onOpenBill = { openBillForMonth(YearMonth.now()) },
+                    onPayClick = { showPaymentDialog = true }
                 )
-                SessionButton(
-                    text = stringResource(R.string.evening),
-                    isSelected = session == "Evening",
-                    onClick = { viewModel.setSession("Evening") },
-                    modifier = Modifier.weight(1f)
-                )
-            }
 
-            // Quick Entry & Manual Entry Card (Replaces old Quantity Card)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Add Milk Entry",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                // Session Segmented Buttons
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SessionButton(
+                        text = stringResource(R.string.morning),
+                        isSelected = session == "Morning",
+                        onClick = { viewModel.setSession("Morning") },
+                        modifier = Modifier.weight(1f)
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Date & Rate Info Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Date: ",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = currentDate,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Rate: ",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "₹${milkRate.toCleanString()}/L",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Row with Quick Extras Dropdown and Manual Entry Button
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Dropdown Menu Button for Quick Quantities
-                        var buttonWidthPx by remember { mutableIntStateOf(0) }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .onSizeChanged { buttonWidthPx = it.width }
-                        ) {
-                            OutlinedButton(
-                                onClick = { showQuickMenu = true },
-                                modifier = Modifier.fillMaxWidth().height(48.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.quick_qty),
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            if (showQuickMenu) {
-                                val density = LocalDensity.current
-                                Popup(
-                                    onDismissRequest = { showQuickMenu = false },
-                                    popupPositionProvider = remember(density) {
-                                        object : PopupPositionProvider {
-                                            override fun calculatePosition(
-                                                anchorBounds: IntRect,
-                                                windowSize: IntSize,
-                                                layoutDirection: LayoutDirection,
-                                                popupContentSize: IntSize
-                                            ): IntOffset {
-                                                // Always open strictly below anchor (never flip upwards)
-                                                val x = anchorBounds.left.coerceIn(0, maxOf(0, windowSize.width - popupContentSize.width))
-                                                val y = anchorBounds.bottom + with(density) { 4.dp.roundToPx() }
-                                                return IntOffset(x, y)
-                                            }
-                                        }
-                                    },
-                                    properties = PopupProperties(focusable = true)
-                                ) {
-                                    val menuWidthDp = with(density) { buttonWidthPx.toDp() }
-                                    Surface(
-                                        modifier = Modifier
-                                            .width(if (menuWidthDp > 100.dp) menuWidthDp else 180.dp)
-                                            .heightIn(max = 300.dp),
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        tonalElevation = 6.dp,
-                                        shadowElevation = 8.dp,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .padding(vertical = 4.dp)
-                                                .verticalScroll(rememberScrollState())
-                                        ) {
-                                            val quickOptions = listOf(
-                                                "10rs" to "₹10",
-                                                "20rs" to "₹20",
-                                                "30rs" to "₹30",
-                                                "50rs" to "₹50",
-                                                "250ml" to "250 ml",
-                                                "500ml" to "500 ml",
-                                                "750ml" to "750 ml",
-                                                "1l" to "1 Litre",
-                                                "2l" to "2 Litre"
-                                            )
-                                            quickOptions.forEach { (key, label) ->
-                                                DropdownMenuItem(
-                                                    text = { Text(label, fontWeight = FontWeight.Medium) },
-                                                    onClick = {
-                                                        showQuickMenu = false
-                                                        viewModel.addQuickEntry(key)
-                                                        Toast.makeText(context, context.getString(R.string.added_entry, label), Toast.LENGTH_SHORT).show()
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Manual Entry Button
-                        Button(
-                            onClick = { showManualEntrySheet = true },
-                            modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) {
-                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.manual_entry),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    SessionButton(
+                        text = stringResource(R.string.evening),
+                        isSelected = session == "Evening",
+                        onClick = { viewModel.setSession("Evening") },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-            }
 
-            // Today's Entry History Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ){
-                        Text(
-                            text = "Current Month Bill:",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "₹${currentMonthBill.toCleanString()}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                AddMilkEntryCard(
+                    currentDate = currentDate,
+                    milkRate = milkRate,
+                    onQuickEntrySelected = { key, label ->
+                        viewModel.addQuickEntry(key)
+                        Toast.makeText(context, context.getString(R.string.added_entry, label), Toast.LENGTH_SHORT).show()
+                    },
+                    onManualEntryClick = { showManualEntrySheet = true }
+                )
 
-
-                    if (lastMonthDue < BigDecimal.ZERO) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Extra Paid / Advance:",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFF10B981)
-                            )
-                            Text(
-                                text = "- ₹${lastMonthDue.abs().toCleanString()}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF10B981)
-                            )
-                        }
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-
-                        val remainingDue = customer?.currentDue ?: BigDecimal.ZERO
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Remaining Due:",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (remainingDue < BigDecimal.ZERO) "- ₹${remainingDue.abs().toCleanString()}" else "₹${remainingDue.toCleanString()}",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (remainingDue > BigDecimal.ZERO) MaterialTheme.colorScheme.error
-                                        else if (remainingDue < BigDecimal.ZERO) Color(0xFF10B981)
-                                        else MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    if (todayTransactions.isEmpty() && todayPayments.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "No entries recorded for today.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            // Milk transactions
-                            todayTransactions.forEach { trans ->
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .combinedClickable(
-                                            onClick = {},
-                                            onLongClick = {
-                                                itemToDelete = TodayHistoryItem.Milk(trans)
-                                            }
-                                        ),
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp).fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(4.dp),
-                                                    color = if (trans.session == "Morning") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
-                                                ) {
-                                                    Text(
-                                                        text = trans.session ?: "Milk",
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (trans.session == "Morning") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                val milkTypeTag = trans.milkType?.take(1)?.uppercase() ?: "R"
-                                                Surface(
-                                                    shape = RoundedCornerShape(4.dp),
-                                                    color = if (milkTypeTag == "R") MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.tertiaryContainer
-                                                ) {
-                                                    Text(
-                                                        text = milkTypeTag,
-                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (milkTypeTag == "R") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onTertiaryContainer
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = "${(trans.quantity ?: BigDecimal.ZERO).toCleanString()} Litres",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                            if (!trans.timestamp.isNullOrBlank()) {
-                                                Text(
-                                                    text = trans.timestamp,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = "+ ₹${(trans.amount ?: BigDecimal.ZERO).toCleanString()}",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Payments
-                            todayPayments.forEach { pay ->
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .combinedClickable(
-                                            onClick = {},
-                                            onLongClick = {
-                                                itemToDelete = TodayHistoryItem.Pay(pay)
-                                            }
-                                        ),
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFF10B981).copy(alpha = 0.12f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp).fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column {
-                                            Text(
-                                                text = "Payment (${pay.paymentMode ?: "Cash"})",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF10B981)
-                                            )
-                                            Text(
-                                                text = "Received",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Text(
-                                            text = "- ₹${pay.amount.toCleanString()}",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF10B981)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                TodayHistoryCard(
+                    currentMonthBill = currentMonthBill,
+                    lastMonthDue = lastMonthDue,
+                    currentDue = customer?.currentDue ?: BigDecimal.ZERO,
+                    todayTransactions = todayTransactions,
+                    todayPayments = todayPayments,
+                    onDeleteItem = { itemToDelete = it }
+                )
             }
         }
-    }
     }
 
     // Manual Entry Bottom Sheet (Slided-up Animated Dialog)
@@ -805,51 +274,22 @@ fun PointOfSaleScreen(
     }
 
     // Delete Confirmation Dialog
-    if (itemToDelete != null) {
-        AlertDialog(
-            onDismissRequest = { itemToDelete = null },
-            title = { Text(stringResource(R.string.delete_entry_title), fontWeight = FontWeight.Bold) },
-            text = {
-                val message = when (val item = itemToDelete) {
-                    is TodayHistoryItem.Milk -> "Are you sure you want to delete this milk transaction of ${item.transaction.quantity}L (₹${item.transaction.amount})? Customer due balance will be reduced by ₹${item.transaction.amount}."
-                    is TodayHistoryItem.Pay -> "Are you sure you want to delete this payment of ₹${item.payment.amount}? Customer due balance will be restored by ₹${item.payment.amount}."
-                    null -> ""
-                }
-                Text(message)
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        when (val item = itemToDelete) {
-                            is TodayHistoryItem.Milk -> {
-                                viewModel.deleteMilkTransaction(item.transaction)
-                                Toast.makeText(context, context.getString(R.string.milk_entry_deleted), Toast.LENGTH_SHORT).show()
-                            }
-                            is TodayHistoryItem.Pay -> {
-                                viewModel.deletePayment(item.payment)
-                                Toast.makeText(context, context.getString(R.string.payment_entry_deleted), Toast.LENGTH_SHORT).show()
-                            }
-                            null -> {}
-                        }
-                        itemToDelete = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text(stringResource(R.string.delete), fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { itemToDelete = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
+    itemToDelete?.let { pendingItem ->
+        DeleteHistoryItemDialog(
+            item = pendingItem,
+            onDismiss = { itemToDelete = null },
+            onConfirm = { item ->
+                deleteHistoryItem(item, viewModel, context)
+                itemToDelete = null
             }
         )
     }
 
     // Default Quantity Dialog
-    if (showDefaultQtyDialog && customer != null) {
+    val activeCustomer = customer
+    if (showDefaultQtyDialog && activeCustomer != null) {
         DefaultQuantityDialog(
-            customer = customer!!,
+            customer = activeCustomer,
             milkRate = milkRate,
             onDismiss = { showDefaultQtyDialog = false },
             onUpdate = { morningQty, eveningQty ->
@@ -861,30 +301,16 @@ fun PointOfSaleScreen(
     }
 
     // Bill Generation Dialog
-    if (showBillDialog && customer != null) {
+    if (showBillDialog && activeCustomer != null) {
         BillDialog(
-            customer = customer!!,
+            customer = activeCustomer,
             onDismiss = { showBillDialog = false },
             onGenerateReport = { startDate, endDate, reportTitle, isLastMonth, action ->
                 coroutineScope.launch {
                     val reportData = viewModel.generateBillReport(startDate, endDate, reportTitle, isLastMonth)
-                    if (reportData != null) {
-                        when (action) {
-                            BillAction.VIEW -> {
-                                currentViewingMonth = null
-                                statementPreviewData = reportData
-                            }
-                            BillAction.SHARE -> {
-                                val file = PDFGenerator.generateCustomerMonthlyPDF(context, reportData)
-                                PDFGenerator.shareFile(context, file)
-                            }
-                            BillAction.SAVE -> {
-                                val file = PDFGenerator.generateCustomerMonthlyPDF(context, reportData)
-                                Toast.makeText(context, context.getString(R.string.saved_to_file, file.name), Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    } else {
-                        Toast.makeText(context, context.getString(R.string.no_records_found), Toast.LENGTH_SHORT).show()
+                    handleBillReportAction(context, reportData, action) { data ->
+                        currentViewingMonth = null
+                        statementPreviewData = data
                     }
                 }
             }
@@ -892,33 +318,776 @@ fun PointOfSaleScreen(
     }
 
     // Statement In-App Preview Dialog
-    if (statementPreviewData != null) {
+    statementPreviewData?.let { previewData ->
+        val monthNavCallback: ((Boolean) -> Unit)? = currentViewingMonth?.let { month ->
+            { isNext ->
+                openBillForMonth(if (isNext) month.plusMonths(1) else month.minusMonths(1))
+            }
+        }
         StatementPreviewDialog(
-            reportData = statementPreviewData!!,
+            reportData = previewData,
             onDismiss = {
                 statementPreviewData = null
                 currentViewingMonth = null
             },
             onShare = {
-                val file = PDFGenerator.generateCustomerMonthlyPDF(context, statementPreviewData!!)
+                val file = PDFGenerator.generateCustomerMonthlyPDF(context, previewData)
                 PDFGenerator.shareFile(context, file)
             },
             onSave = {
-                val file = PDFGenerator.generateCustomerMonthlyPDF(context, statementPreviewData!!)
+                val file = PDFGenerator.generateCustomerMonthlyPDF(context, previewData)
                 Toast.makeText(context, context.getString(R.string.saved_to_file, file.name), Toast.LENGTH_LONG).show()
             },
             onOpenPdf = {
-                val file = PDFGenerator.generateCustomerMonthlyPDF(context, statementPreviewData!!)
+                val file = PDFGenerator.generateCustomerMonthlyPDF(context, previewData)
                 PDFGenerator.openFile(context, file)
             },
-            onNavigateMonth = if (currentViewingMonth != null) { isNext ->
-                val targetMonth = currentViewingMonth!!.let {
-                    if (isNext) it.plusMonths(1) else it.minusMonths(1)
-                }
-                openBillForMonth(targetMonth)
-            } else null
+            onNavigateMonth = monthNavCallback
         )
     }
+}
+
+private fun handleCustomerRouteSwipe(
+    totalDragX: Float,
+    swipeThreshold: Float,
+    viewModel: PointOfSaleViewModel,
+    context: Context
+) {
+    val isNext = when {
+        totalDragX < -swipeThreshold -> true
+        totalDragX > swipeThreshold -> false
+        else -> return
+    }
+    val msgResId = viewModel.navigateCustomer(isNext = isNext)
+    if (msgResId != null) {
+        Toast.makeText(context, context.getString(msgResId), Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun deleteHistoryItem(
+    item: TodayHistoryItem,
+    viewModel: PointOfSaleViewModel,
+    context: Context
+) {
+    when (item) {
+        is TodayHistoryItem.Milk -> {
+            viewModel.deleteMilkTransaction(item.transaction)
+            Toast.makeText(context, context.getString(R.string.milk_entry_deleted), Toast.LENGTH_SHORT).show()
+        }
+        is TodayHistoryItem.Pay -> {
+            viewModel.deletePayment(item.payment)
+            Toast.makeText(context, context.getString(R.string.payment_entry_deleted), Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+private fun handleBillReportAction(
+    context: Context,
+    reportData: BillReportData?,
+    action: BillAction,
+    onView: (BillReportData) -> Unit
+) {
+    if (reportData == null) {
+        Toast.makeText(context, context.getString(R.string.no_records_found), Toast.LENGTH_SHORT).show()
+        return
+    }
+    when (action) {
+        BillAction.VIEW -> onView(reportData)
+        BillAction.SHARE -> {
+            val file = PDFGenerator.generateCustomerMonthlyPDF(context, reportData)
+            PDFGenerator.shareFile(context, file)
+        }
+        BillAction.SAVE -> {
+            val file = PDFGenerator.generateCustomerMonthlyPDF(context, reportData)
+            Toast.makeText(context, context.getString(R.string.saved_to_file, file.name), Toast.LENGTH_LONG).show()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PosTopBar(
+    customer: Customer?,
+    onBack: () -> Unit,
+    onToggleAutoEntry: (Boolean) -> Unit,
+    onOpenDefaultQty: () -> Unit,
+    onOpenCurrentMonthBill: () -> Unit,
+    onOpenCustomBill: () -> Unit
+) {
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    val positiveDue = customer?.currentDue?.takeIf { it > BigDecimal.ZERO }
+
+    TopAppBar(
+        modifier = Modifier.padding(vertical = 4.dp),
+        title = {
+            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                Text(
+                    text = customer?.name ?: "Loading...",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                if (positiveDue != null) {
+                    Text(
+                        text = "Due: ₹${positiveDue.toCleanString()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.errorContainer
+                    )
+                }
+            }
+        },
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+            }
+        },
+        actions = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(end = 4.dp)
+            ) {
+                Text(
+                    text = "Auto",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Switch(
+                    checked = customer?.autoEntryEnabled == true,
+                    onCheckedChange = onToggleAutoEntry,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.primary,
+                        checkedTrackColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedBorderColor = MaterialTheme.colorScheme.onPrimary,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f),
+                        uncheckedTrackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.2f),
+                        uncheckedBorderColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.5f)
+                    )
+                )
+            }
+
+            // Three dots overflow menu
+            Box {
+                IconButton(onClick = { showOverflowMenu = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = stringResource(R.string.options),
+                        tint = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+                DropdownMenu(
+                    expanded = showOverflowMenu,
+                    onDismissRequest = { showOverflowMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.default_quantity), fontWeight = FontWeight.Medium) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onOpenDefaultQty()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.bill_current_month), fontWeight = FontWeight.Medium) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onOpenCurrentMonthBill()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.custom_statement_reports), fontWeight = FontWeight.Medium) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onOpenCustomBill()
+                        }
+                    )
+                }
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            titleContentColor = MaterialTheme.colorScheme.onPrimary,
+            navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
+        )
+    )
+}
+
+@Composable
+private fun CustomerBalanceCard(
+    customer: Customer?,
+    lastMonthDue: BigDecimal,
+    isCompactScreen: Boolean,
+    onOpenBill: () -> Unit,
+    onPayClick: () -> Unit
+) {
+    val currentDue = customer?.currentDue ?: BigDecimal.ZERO
+    val totalDueColor = if (currentDue > BigDecimal.ZERO) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val hasLastMonthDue = lastMonthDue > BigDecimal.ZERO
+    val lastMonthDueText = if (hasLastMonthDue) "₹${lastMonthDue.toCleanString()}" else "₹0"
+    val lastMonthDueColor = if (hasLastMonthDue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val cardPadding = if (isCompactScreen) 12.dp else 16.dp
+    val billHorizontalPad = if (isCompactScreen) 10.dp else 12.dp
+    val payHorizontalPad = if (isCompactScreen) 12.dp else 16.dp
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(modifier = Modifier.padding(cardPadding)) {
+            // Mobile No & Total Due Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        stringResource(R.string.mobile_no),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = customer?.mobile?.takeIf { it.isNotBlank() } ?: "-",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        stringResource(R.string.total_due),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "₹${currentDue.toCleanString()}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = totalDueColor
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 10.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+
+            // Last Month Due, Bill Button & Pay Button Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f, fill = false)) {
+                    Text(
+                        stringResource(R.string.last_month_due),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = lastMonthDueText,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = lastMonthDueColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = onOpenBill,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = billHorizontalPad, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DateRange,
+                            contentDescription = stringResource(R.string.bill),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.bill), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                    Button(
+                        onClick = onPayClick,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = payHorizontalPad, vertical = 6.dp)
+                    ) {
+                        Text(stringResource(R.string.pay), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddMilkEntryCard(
+    currentDate: String,
+    milkRate: BigDecimal,
+    onQuickEntrySelected: (key: String, label: String) -> Unit,
+    onManualEntryClick: () -> Unit
+) {
+    var showQuickMenu by remember { mutableStateOf(false) }
+    var buttonWidthPx by remember { mutableIntStateOf(0) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Add Milk Entry",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Date & Rate Info Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Date: ",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = currentDate,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Rate: ",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "₹${milkRate.toCleanString()}/L",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Row with Quick Extras Dropdown and Manual Entry Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .onSizeChanged { buttonWidthPx = it.width }
+                ) {
+                    OutlinedButton(
+                        onClick = { showQuickMenu = true },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.quick_qty),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (showQuickMenu) {
+                        QuickQuantityPopup(
+                            buttonWidthPx = buttonWidthPx,
+                            onDismiss = { showQuickMenu = false },
+                            onSelect = { key, label ->
+                                showQuickMenu = false
+                                onQuickEntrySelected(key, label)
+                            }
+                        )
+                    }
+                }
+
+                // Manual Entry Button
+                Button(
+                    onClick = onManualEntryClick,
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp)
+                ) {
+                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.manual_entry),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val QUICK_QUANTITY_OPTIONS = listOf(
+    "10rs" to "₹10",
+    "20rs" to "₹20",
+    "30rs" to "₹30",
+    "50rs" to "₹50",
+    "250ml" to "250 ml",
+    "500ml" to "500 ml",
+    "750ml" to "750 ml",
+    "1l" to "1 Litre",
+    "2l" to "2 Litre"
+)
+
+@Composable
+private fun QuickQuantityPopup(
+    buttonWidthPx: Int,
+    onDismiss: () -> Unit,
+    onSelect: (key: String, label: String) -> Unit
+) {
+    val density = LocalDensity.current
+    val menuWidthDp = with(density) { buttonWidthPx.toDp() }
+    val resolvedWidth = if (menuWidthDp > 100.dp) menuWidthDp else 180.dp
+
+    Popup(
+        onDismissRequest = onDismiss,
+        popupPositionProvider = remember(density) {
+            object : PopupPositionProvider {
+                override fun calculatePosition(
+                    anchorBounds: IntRect,
+                    windowSize: IntSize,
+                    layoutDirection: LayoutDirection,
+                    popupContentSize: IntSize
+                ): IntOffset {
+                    // Always open strictly below anchor (never flip upwards)
+                    val x = anchorBounds.left.coerceIn(0, maxOf(0, windowSize.width - popupContentSize.width))
+                    val y = anchorBounds.bottom + with(density) { 4.dp.roundToPx() }
+                    return IntOffset(x, y)
+                }
+            }
+        },
+        properties = PopupProperties(focusable = true)
+    ) {
+        Surface(
+            modifier = Modifier
+                .width(resolvedWidth)
+                .heightIn(max = 300.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(vertical = 4.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                QUICK_QUANTITY_OPTIONS.forEach { (key, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label, fontWeight = FontWeight.Medium) },
+                        onClick = { onSelect(key, label) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayHistoryCard(
+    currentMonthBill: BigDecimal,
+    lastMonthDue: BigDecimal,
+    currentDue: BigDecimal,
+    todayTransactions: List<DailyTransaction>,
+    todayPayments: List<Payment>,
+    onDeleteItem: (TodayHistoryItem) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Current Month Bill:",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "₹${currentMonthBill.toCleanString()}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            if (lastMonthDue < BigDecimal.ZERO) {
+                AdvanceDueSummary(lastMonthDue = lastMonthDue, remainingDue = currentDue)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (todayTransactions.isEmpty() && todayPayments.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No entries recorded for today.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    todayTransactions.forEach { trans ->
+                        MilkTransactionRow(
+                            trans = trans,
+                            onLongClick = { onDeleteItem(TodayHistoryItem.Milk(trans)) }
+                        )
+                    }
+                    todayPayments.forEach { pay ->
+                        PaymentHistoryRow(
+                            pay = pay,
+                            onLongClick = { onDeleteItem(TodayHistoryItem.Pay(pay)) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdvanceDueSummary(
+    lastMonthDue: BigDecimal,
+    remainingDue: BigDecimal
+) {
+    val remainingText = if (remainingDue < BigDecimal.ZERO) {
+        "- ₹${remainingDue.abs().toCleanString()}"
+    } else {
+        "₹${remainingDue.toCleanString()}"
+    }
+    val remainingColor = when {
+        remainingDue > BigDecimal.ZERO -> MaterialTheme.colorScheme.error
+        remainingDue < BigDecimal.ZERO -> Color(0xFF10B981)
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    Spacer(modifier = Modifier.height(6.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Extra Paid / Advance:",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color(0xFF10B981)
+        )
+        Text(
+            text = "- ₹${lastMonthDue.abs().toCleanString()}",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF10B981)
+        )
+    }
+
+    HorizontalDivider(
+        modifier = Modifier.padding(vertical = 8.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Remaining Due:",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = remainingText,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = remainingColor
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MilkTransactionRow(
+    trans: DailyTransaction,
+    onLongClick: () -> Unit
+) {
+    val isMorning = trans.session == "Morning"
+    val sessionBg = if (isMorning) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
+    val sessionFg = if (isMorning) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
+    val milkTypeTag = trans.milkType?.take(1)?.uppercase() ?: "R"
+    val isRegular = milkTypeTag == "R"
+    val tagBg = if (isRegular) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.tertiaryContainer
+    val tagFg = if (isRegular) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onTertiaryContainer
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = {}, onLongClick = onLongClick),
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = RoundedCornerShape(4.dp), color = sessionBg) {
+                        Text(
+                            text = trans.session ?: "Milk",
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = sessionFg
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Surface(shape = RoundedCornerShape(4.dp), color = tagBg) {
+                        Text(
+                            text = milkTypeTag,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tagFg
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "${(trans.quantity ?: BigDecimal.ZERO).toCleanString()} Litres",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (!trans.timestamp.isNullOrBlank()) {
+                    Text(
+                        text = trans.timestamp,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Text(
+                text = "+ ₹${(trans.amount ?: BigDecimal.ZERO).toCleanString()}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PaymentHistoryRow(
+    pay: Payment,
+    onLongClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = {}, onLongClick = onLongClick),
+        shape = RoundedCornerShape(8.dp),
+        color = Color(0xFF10B981).copy(alpha = 0.12f)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(
+                    text = "Payment (${pay.paymentMode ?: "Cash"})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF10B981)
+                )
+                Text(
+                    text = "Received",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = "- ₹${pay.amount.toCleanString()}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF10B981)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeleteHistoryItemDialog(
+    item: TodayHistoryItem,
+    onDismiss: () -> Unit,
+    onConfirm: (TodayHistoryItem) -> Unit
+) {
+    val message = when (item) {
+        is TodayHistoryItem.Milk -> "Are you sure you want to delete this milk transaction of ${item.transaction.quantity}L (₹${item.transaction.amount})? Customer due balance will be reduced by ₹${item.transaction.amount}."
+        is TodayHistoryItem.Pay -> "Are you sure you want to delete this payment of ₹${item.payment.amount}? Customer due balance will be restored by ₹${item.payment.amount}."
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.delete_entry_title), fontWeight = FontWeight.Bold) },
+        text = { Text(message) },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(item) },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+            ) {
+                Text(stringResource(R.string.delete), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+    )
 }
 
 /**
@@ -1269,73 +1438,21 @@ fun DefaultQuantityDialog(
 
     fun switchUnit(newUnit: String) {
         if (newUnit.equals(selectedUnit, ignoreCase = true)) return
-        val mVal = morningText.toBigDecimalOrNull()
-        val eVal = eveningText.toBigDecimalOrNull()
-
-        if (mVal != null && mVal > BigDecimal.ZERO) {
-            val baseLiters = when (selectedUnit) {
-                "Litres" -> mVal
-                "ml" -> mVal.divide(BigDecimal("1000.0"), 4, RoundingMode.HALF_UP)
-                "Rupees" -> if (milkRate > BigDecimal.ZERO) mVal.divide(milkRate, 4, RoundingMode.HALF_UP) else BigDecimal.ZERO
-                else -> mVal
-            }
-            morningText = when (newUnit) {
-                "Litres" -> baseLiters.stripTrailingZeros().toPlainString()
-                "ml" -> baseLiters.multiply(BigDecimal("1000.0")).stripTrailingZeros().toPlainString()
-                "Rupees" -> baseLiters.multiply(milkRate).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
-                else -> baseLiters.toPlainString()
-            }
-        }
-
-        if (eVal != null && eVal > BigDecimal.ZERO) {
-            val baseLiters = when (selectedUnit) {
-                "Litres" -> eVal
-                "ml" -> eVal.divide(BigDecimal("1000.0"), 4, RoundingMode.HALF_UP)
-                "Rupees" -> if (milkRate > BigDecimal.ZERO) eVal.divide(milkRate, 4, RoundingMode.HALF_UP) else BigDecimal.ZERO
-                else -> eVal
-            }
-            eveningText = when (newUnit) {
-                "Litres" -> baseLiters.stripTrailingZeros().toPlainString()
-                "ml" -> baseLiters.multiply(BigDecimal("1000.0")).stripTrailingZeros().toPlainString()
-                "Rupees" -> baseLiters.multiply(milkRate).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
-                else -> baseLiters.toPlainString()
-            }
-        }
-
+        morningText = convertQuantityText(morningText, selectedUnit, newUnit, milkRate)
+        eveningText = convertQuantityText(eveningText, selectedUnit, newUnit, milkRate)
         selectedUnit = newUnit
     }
 
-    val mLabel = when (selectedUnit) {
-        "Litres" -> stringResource(R.string.morning_liters)
-        "ml" -> stringResource(R.string.morning_ml)
-        else -> stringResource(R.string.morning_rupees)
-    }
-    val eLabel = when (selectedUnit) {
-        "Litres" -> stringResource(R.string.evening_liters)
-        "ml" -> stringResource(R.string.evening_ml)
-        else -> stringResource(R.string.evening_rupees)
-    }
-    val prefix = when (selectedUnit) {
-        "Litres" -> "L "
-        "ml" -> "ml "
-        else -> "₹ "
-    }
+    val (mLabelRes, eLabelRes, prefix) = unitDisplayMeta(selectedUnit)
+    val mLabel = stringResource(mLabelRes)
+    val eLabel = stringResource(eLabelRes)
 
     fun performUpdate() {
         keyboardController?.hide()
         val morningVal = morningText.toBigDecimalOrNull() ?: BigDecimal.ZERO
         val eveningVal = eveningText.toBigDecimalOrNull() ?: BigDecimal.ZERO
-
-        val mFinal = when (selectedUnit) {
-            "Rupees" -> if (milkRate > BigDecimal.ZERO) morningVal.divide(milkRate, 3, RoundingMode.HALF_UP) else BigDecimal.ZERO
-            "ml" -> morningVal.divide(BigDecimal("1000.0"), 3, RoundingMode.HALF_UP)
-            else -> morningVal
-        }
-        val eFinal = when (selectedUnit) {
-            "Rupees" -> if (milkRate > BigDecimal.ZERO) eveningVal.divide(milkRate, 3, RoundingMode.HALF_UP) else BigDecimal.ZERO
-            "ml" -> eveningVal.divide(BigDecimal("1000.0"), 3, RoundingMode.HALF_UP)
-            else -> eveningVal
-        }
+        val mFinal = toBaseLitres(morningVal, selectedUnit, milkRate, scale = 3)
+        val eFinal = toBaseLitres(eveningVal, selectedUnit, milkRate, scale = 3)
         onUpdate(mFinal, eFinal)
     }
 
@@ -1408,6 +1525,46 @@ fun DefaultQuantityDialog(
             }
         }
     )
+}
+
+private fun toBaseLitres(
+    value: BigDecimal,
+    unit: String,
+    milkRate: BigDecimal,
+    scale: Int
+): BigDecimal = when (unit) {
+    "ml" -> value.divide(BigDecimal("1000.0"), scale, RoundingMode.HALF_UP)
+    "Rupees" -> if (milkRate > BigDecimal.ZERO) value.divide(milkRate, scale, RoundingMode.HALF_UP) else BigDecimal.ZERO
+    else -> value
+}
+
+private fun fromBaseLitres(
+    baseLiters: BigDecimal,
+    targetUnit: String,
+    milkRate: BigDecimal
+): String = when (targetUnit) {
+    "Litres" -> baseLiters.stripTrailingZeros().toPlainString()
+    "ml" -> baseLiters.multiply(BigDecimal("1000.0")).stripTrailingZeros().toPlainString()
+    "Rupees" -> baseLiters.multiply(milkRate).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    else -> baseLiters.toPlainString()
+}
+
+private fun convertQuantityText(
+    text: String,
+    fromUnit: String,
+    toUnit: String,
+    milkRate: BigDecimal
+): String {
+    val parsed = text.toBigDecimalOrNull()
+    if (parsed == null || parsed <= BigDecimal.ZERO) return text
+    val baseLiters = toBaseLitres(parsed, fromUnit, milkRate, scale = 4)
+    return fromBaseLitres(baseLiters, toUnit, milkRate)
+}
+
+private fun unitDisplayMeta(unit: String): Triple<Int, Int, String> = when (unit) {
+    "Litres" -> Triple(R.string.morning_liters, R.string.evening_liters, "L ")
+    "ml" -> Triple(R.string.morning_ml, R.string.evening_ml, "ml ")
+    else -> Triple(R.string.morning_rupees, R.string.evening_rupees, "₹ ")
 }
 
 /**
@@ -1901,6 +2058,17 @@ fun StatementPreviewDialog(
     var dialogDragX by remember { mutableFloatStateOf(0f) }
     val isDark = isSystemInDarkTheme()
 
+    val navigateMonth: (Boolean) -> Unit = { isNext ->
+        if (onNavigateMonth != null) {
+            onNavigateMonth(isNext)
+        } else {
+            val targetIndex = if (isNext) selectedMonthIndex + 1 else selectedMonthIndex - 1
+            if (targetIndex in reportData.months.indices) {
+                selectedMonthIndex = targetIndex
+            }
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1914,19 +2082,9 @@ fun StatementPreviewDialog(
                         onDragStart = { dialogDragX = 0f },
                         onDragEnd = {
                             if (dialogDragX < -swipeThreshold) {
-                                // Left swipe -> Next Month
-                                if (onNavigateMonth != null) {
-                                    onNavigateMonth(true)
-                                } else if (selectedMonthIndex < reportData.months.size - 1) {
-                                    selectedMonthIndex++
-                                }
+                                navigateMonth(true)
                             } else if (dialogDragX > swipeThreshold) {
-                                // Right swipe -> Prev Month
-                                if (onNavigateMonth != null) {
-                                    onNavigateMonth(false)
-                                } else if (selectedMonthIndex > 0) {
-                                    selectedMonthIndex--
-                                }
+                                navigateMonth(false)
                             }
                             dialogDragX = 0f
                         },
@@ -1945,488 +2103,607 @@ fun StatementPreviewDialog(
                 val isWideScreen = maxWidth >= 520.dp
                 val horizontalPad = if (isWideScreen) 12.dp else 5.dp
                 val verticalPad = if (isWideScreen) 10.dp else 6.dp
+                val canGoPrev = onNavigateMonth != null || selectedMonthIndex > 0
+                val canGoNext = onNavigateMonth != null || selectedMonthIndex < reportData.months.size - 1
 
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = horizontalPad, vertical = verticalPad)
                 ) {
-                    // Compact Top Bar: Customer Name + Month Switcher + Close
-                    val canGoPrev = onNavigateMonth != null || selectedMonthIndex > 0
-                    val canGoNext = onNavigateMonth != null || selectedMonthIndex < reportData.months.size - 1
+                    StatementTopBar(
+                        customerName = reportData.customer.name ?: "Customer",
+                        reportTitle = reportData.title,
+                        selectedMonthIndex = selectedMonthIndex,
+                        totalMonths = reportData.months.size,
+                        onDismiss = onDismiss
+                    )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = reportData.customer.name ?: "Customer",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (reportData.months.size > 1) {
-                                Text(
-                                    text = "${selectedMonthIndex + 1} of ${reportData.months.size} (${reportData.title})",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close")
-                        }
-                    }
+                    StatementMonthSwitcher(
+                        monthTitle = currentMonthData?.monthTitle ?: reportData.title,
+                        canGoPrev = canGoPrev,
+                        canGoNext = canGoNext,
+                        onPrev = { navigateMonth(false) },
+                        onNext = { navigateMonth(true) }
+                    )
 
-                    // Month Switcher (Left/Right Month Navigation)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = {
-                                if (onNavigateMonth != null) {
-                                    onNavigateMonth(false)
-                                } else if (selectedMonthIndex > 0) {
-                                    selectedMonthIndex--
-                                }
-                            },
-                            enabled = canGoPrev,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (canGoPrev) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = "Previous Month",
-                                        modifier = Modifier.size(16.dp),
-                                        tint = if (canGoPrev) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                                    )
-                                }
-                            }
-                        }
-
-                        Text(
-                            text = currentMonthData?.monthTitle ?: reportData.title,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        IconButton(
-                            onClick = {
-                                if (onNavigateMonth != null) {
-                                    onNavigateMonth(true)
-                                } else if (selectedMonthIndex < reportData.months.size - 1) {
-                                    selectedMonthIndex++
-                                }
-                            },
-                            enabled = canGoNext,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (canGoNext) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.ArrowForward,
-                                        contentDescription = "Next Month",
-                                        modifier = Modifier.size(16.dp),
-                                        tint = if (canGoNext) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Month Summary Box (Colorful 2x2 Grid)
                     if (currentMonthData != null) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            // Row 1: Opening Due & Milk Bill
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                // Opening Due
-                                val hasOpeningDue = currentMonthData.openingBalance > BigDecimal.ZERO
-                                Surface(
-                                    modifier = Modifier.weight(1f),
-                                    color = if (isDark) Color(0xFF431407).copy(alpha = 0.45f) else Color(0xFFFFF7ED),
-                                    border = BorderStroke(1.dp, if (isDark) Color(0xFF9A3412).copy(alpha = 0.5f) else Color(0xFFFED7AA)),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.opening_due_format, "").replace(":", "").replace("₹", "").trim().ifBlank { "Opening Due" },
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 13.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (isDark) Color(0xFFFB923C) else Color(0xFFC2410C),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "₹${currentMonthData.openingBalance.toCleanString()}",
-                                            fontSize = 14.5.sp,
-                                            lineHeight = 16.5.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = if (hasOpeningDue) (if (isDark) Color(0xFFFDBA74) else Color(0xFFEA580C)) else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-
-                                // Milk Bill
-                                Surface(
-                                    modifier = Modifier.weight(1f),
-                                    color = if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.35f) else Color(0xFFEFF6FF),
-                                    border = BorderStroke(1.dp, if (isDark) Color(0xFF2563EB).copy(alpha = 0.45f) else Color(0xFFBFDBFE)),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.milk_bill_format, "", "").substringBefore(":").trim().takeIf { it.isNotBlank() } ?: "Milk Bill",
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 13.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${currentMonthData.totalMilk.toCleanString()}L (₹${currentMonthData.totalBill.toCleanString()})",
-                                            fontSize = 14.sp,
-                                            lineHeight = 16.5.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = if (isDark) Color(0xFF93C5FD) else Color(0xFF1E40AF),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Row 2: Paid in Month & Final Due + Status Badge
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                // Paid in Month
-                                Surface(
-                                    modifier = Modifier.weight(1f),
-                                    color = if (isDark) Color(0xFF064E3B).copy(alpha = 0.4f) else Color(0xFFECFDF5),
-                                    border = BorderStroke(1.dp, if (isDark) Color(0xFF059669).copy(alpha = 0.45f) else Color(0xFFA7F3D0)),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.month_paid_format, "").replace(":", "").replace("₹", "").trim().ifBlank { "Paid in Month" },
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 13.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (isDark) Color(0xFF34D399) else Color(0xFF047857),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "₹${currentMonthData.paidInMonth.toCleanString()}",
-                                            fontSize = 14.5.sp,
-                                            lineHeight = 16.5.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = if (isDark) Color(0xFF6EE7B7) else Color(0xFF059669),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-
-                                // Final Due
-                                val hasDue = currentMonthData.finalDue > BigDecimal.ZERO
-                                Surface(
-                                    modifier = Modifier.weight(1f),
-                                    color = if (hasDue) {
-                                        if (isDark) Color(0xFF450A0A).copy(alpha = 0.45f) else Color(0xFFFEF2F2)
-                                    } else {
-                                        if (isDark) Color(0xFF064E3B).copy(alpha = 0.4f) else Color(0xFFECFDF5)
-                                    },
-                                    border = BorderStroke(1.dp, if (hasDue) {
-                                        if (isDark) Color(0xFFDC2626).copy(alpha = 0.45f) else Color(0xFFFECACA)
-                                    } else {
-                                        if (isDark) Color(0xFF059669).copy(alpha = 0.45f) else Color(0xFFA7F3D0)
-                                    }),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.final_due).replace(":", "").trim().ifBlank { "Final Due" },
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 13.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (hasDue) (if (isDark) Color(0xFFF87171) else Color(0xFFB91C1C)) else (if (isDark) Color(0xFF34D399) else Color(0xFF047857)),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                text = "₹${currentMonthData.finalDue.toCleanString()}",
-                                                fontSize = 14.5.sp,
-                                                lineHeight = 16.5.sp,
-                                                fontWeight = FontWeight.Black,
-                                                color = if (hasDue) (if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626)) else (if (isDark) Color(0xFF6EE7B7) else Color(0xFF059669)),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Surface(
-                                                shape = RoundedCornerShape(4.dp),
-                                                color = if (currentMonthData.isPaid) Color(0xFF10B981) else Color(0xFFEF4444)
-                                            ) {
-                                                Text(
-                                                    text = if (currentMonthData.isPaid) "PAID" else "PENDING",
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = Color.White,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Settlement banner (if any)
-                            if (currentMonthData.postMonthPayments.isNotEmpty()) {
-                                val postPaidTotal = currentMonthData.postMonthPayments.sumOf { it.amount }
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = if (isDark) Color(0xFF064E3B).copy(alpha = 0.35f) else Color(0xFFF0FDF4),
-                                    border = BorderStroke(1.dp, if (isDark) Color(0xFF059669).copy(alpha = 0.4f) else Color(0xFF86EFAC)),
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Settlement: -₹$postPaidTotal paid in subsequent month",
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                        fontSize = 12.sp,
-                                        color = if (isDark) Color(0xFF6EE7B7) else Color(0xFF065F46),
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
+                        StatementSummaryGrid(monthData = currentMonthData, isDark = isDark)
                     }
 
                     Spacer(modifier = Modifier.height(3.dp))
 
-                    // 16 * 16 Table Header (Date, Morning, Evening, Payment on Left & Right)
-                    val tableHeaderColor = if (isDark) Color(0xFF1E293B) else MaterialTheme.colorScheme.primary
-                    Surface(
-                        color = tableHeaderColor,
-                        shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 1.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            DayHalfHeader(isWide = isWideScreen, isDark = isDark, modifier = Modifier.weight(1f))
-                            Box(
-                                modifier = Modifier
-                                    .width(1.5.dp)
-                                    .height(16.dp)
-                                    .background(Color.White.copy(alpha = 0.45f))
-                            )
-                            DayHalfHeader(isWide = isWideScreen, isDark = isDark, modifier = Modifier.weight(1f))
-                        }
-                    }
-
-                    // 16 * 16 Table Rows
-                    val tableScrollState = rememberScrollState()
-                    val daysMap = remember(currentMonthData) {
-                        currentMonthData?.days?.associateBy { it.day } ?: emptyMap()
-                    }
-                    val daysInMonth = remember(currentMonthData) {
-                        currentMonthData?.days?.size ?: 31
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(tableScrollState)
-                    ) {
-                        for (i in 1..16) {
-                            val leftDay = i
-                            val rightDay = i + 16
-
-                            val leftItem = daysMap[leftDay]
-                            val rightItem = if (rightDay <= daysInMonth) daysMap[rightDay] else null
-
-                            val rowBg = if (i % 2 == 0) {
-                                MaterialTheme.colorScheme.surface
-                            } else {
-                                if (isDark) Color(0xFF1E293B).copy(alpha = 0.55f) else Color(0xFFF1F5F9)
-                            }
-
-                            Surface(
-                                color = rowBg,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(IntrinsicSize.Min)
-                                        .padding(horizontal = 1.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    DayHalfRow(
-                                        dayNum = leftDay,
-                                        dayItem = leftItem,
-                                        isDark = isDark,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .width(1.5.dp)
-                                            .fillMaxHeight()
-                                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                                    )
-                                    DayHalfRow(
-                                        dayNum = if (rightDay <= daysInMonth) rightDay else null,
-                                        dayItem = rightItem,
-                                        isDark = isDark,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                            HorizontalDivider(
-                                thickness = 0.6.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                            )
-                        }
-                    }
+                    StatementLedgerTable(
+                        currentMonthData = currentMonthData,
+                        isWideScreen = isWideScreen,
+                        isDark = isDark,
+                        modifier = Modifier.weight(1f)
+                    )
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 3.dp))
 
-                    // Bottom Action Buttons: PDF View, Share, Save
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = onOpenPdf,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.pdf_view),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        FilledTonalButton(
-                            onClick = onShare,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.share),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Button(
-                            onClick = onSave,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.save),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    StatementActionButtons(
+                        onOpenPdf = onOpenPdf,
+                        onShare = onShare,
+                        onSave = onSave
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StatementTopBar(
+    customerName: String,
+    reportTitle: String,
+    selectedMonthIndex: Int,
+    totalMonths: Int,
+    onDismiss: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = customerName,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (totalMonths > 1) {
+                Text(
+                    text = "${selectedMonthIndex + 1} of $totalMonths ($reportTitle)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier.size(34.dp)
+        ) {
+            Icon(Icons.Filled.Close, contentDescription = "Close")
+        }
+    }
+}
+
+@Composable
+private fun StatementMonthSwitcher(
+    monthTitle: String,
+    canGoPrev: Boolean,
+    canGoNext: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        MonthNavButton(
+            icon = Icons.AutoMirrored.Filled.ArrowBack,
+            contentDescription = "Previous Month",
+            enabled = canGoPrev,
+            onClick = onPrev
+        )
+
+        Text(
+            text = monthTitle,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f)
+        )
+
+        MonthNavButton(
+            icon = Icons.AutoMirrored.Filled.ArrowForward,
+            contentDescription = "Next Month",
+            enabled = canGoNext,
+            onClick = onNext
+        )
+    }
+}
+
+@Composable
+private fun MonthNavButton(
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val bgColor = if (enabled) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+    }
+    val tintColor = if (enabled) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+    }
+
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(32.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = bgColor,
+            modifier = Modifier.size(28.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    modifier = Modifier.size(16.dp),
+                    tint = tintColor
+                )
+            }
+        }
+    }
+}
+
+private data class SummaryCardPalette(
+    val background: Color,
+    val border: Color,
+    val label: Color,
+    val value: Color
+)
+
+private fun openingDuePalette(hasOpeningDue: Boolean, isDark: Boolean, neutralValueColor: Color): SummaryCardPalette {
+    val dueValueColor = if (isDark) Color(0xFFFDBA74) else Color(0xFFEA580C)
+    return SummaryCardPalette(
+        background = if (isDark) Color(0xFF431407).copy(alpha = 0.45f) else Color(0xFFFFF7ED),
+        border = if (isDark) Color(0xFF9A3412).copy(alpha = 0.5f) else Color(0xFFFED7AA),
+        label = if (isDark) Color(0xFFFB923C) else Color(0xFFC2410C),
+        value = if (hasOpeningDue) dueValueColor else neutralValueColor
+    )
+}
+
+private fun milkBillPalette(isDark: Boolean): SummaryCardPalette = SummaryCardPalette(
+    background = if (isDark) Color(0xFF1E3A8A).copy(alpha = 0.35f) else Color(0xFFEFF6FF),
+    border = if (isDark) Color(0xFF2563EB).copy(alpha = 0.45f) else Color(0xFFBFDBFE),
+    label = if (isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8),
+    value = if (isDark) Color(0xFF93C5FD) else Color(0xFF1E40AF)
+)
+
+private fun paidInMonthPalette(isDark: Boolean): SummaryCardPalette = SummaryCardPalette(
+    background = if (isDark) Color(0xFF064E3B).copy(alpha = 0.4f) else Color(0xFFECFDF5),
+    border = if (isDark) Color(0xFF059669).copy(alpha = 0.45f) else Color(0xFFA7F3D0),
+    label = if (isDark) Color(0xFF34D399) else Color(0xFF047857),
+    value = if (isDark) Color(0xFF6EE7B7) else Color(0xFF059669)
+)
+
+private fun finalDuePalette(hasDue: Boolean, isDark: Boolean): SummaryCardPalette {
+    if (!hasDue) return paidInMonthPalette(isDark)
+    return SummaryCardPalette(
+        background = if (isDark) Color(0xFF450A0A).copy(alpha = 0.45f) else Color(0xFFFEF2F2),
+        border = if (isDark) Color(0xFFDC2626).copy(alpha = 0.45f) else Color(0xFFFECACA),
+        label = if (isDark) Color(0xFFF87171) else Color(0xFFB91C1C),
+        value = if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626)
+    )
+}
+
+@Composable
+private fun StatementSummaryGrid(
+    monthData: MonthStatementData,
+    isDark: Boolean
+) {
+    val openingPalette = openingDuePalette(
+        hasOpeningDue = monthData.openingBalance > BigDecimal.ZERO,
+        isDark = isDark,
+        neutralValueColor = MaterialTheme.colorScheme.onSurface
+    )
+    val billPalette = milkBillPalette(isDark)
+    val paidPalette = paidInMonthPalette(isDark)
+
+    val openingLabel = stringResource(R.string.opening_due_format, "").replace(":", "").replace("₹", "").trim().ifBlank { "Opening Due" }
+    val billLabel = stringResource(R.string.milk_bill_format, "", "").substringBefore(":").trim().takeIf { it.isNotBlank() } ?: "Milk Bill"
+    val paidLabel = stringResource(R.string.month_paid_format, "").replace(":", "").replace("₹", "").trim().ifBlank { "Paid in Month" }
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        // Row 1: Opening Due & Milk Bill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            StatementSummaryCard(
+                label = openingLabel,
+                value = "₹${monthData.openingBalance.toCleanString()}",
+                palette = openingPalette,
+                valueFontSize = 14.5.sp,
+                modifier = Modifier.weight(1f)
+            )
+            StatementSummaryCard(
+                label = billLabel,
+                value = "${monthData.totalMilk.toCleanString()}L (₹${monthData.totalBill.toCleanString()})",
+                palette = billPalette,
+                valueFontSize = 14.sp,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Row 2: Paid in Month & Final Due + Status Badge
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            StatementSummaryCard(
+                label = paidLabel,
+                value = "₹${monthData.paidInMonth.toCleanString()}",
+                palette = paidPalette,
+                valueFontSize = 14.5.sp,
+                modifier = Modifier.weight(1f)
+            )
+            StatementFinalDueCard(
+                monthData = monthData,
+                isDark = isDark,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (monthData.postMonthPayments.isNotEmpty()) {
+            StatementSettlementBanner(
+                postMonthPayments = monthData.postMonthPayments,
+                isDark = isDark
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatementSummaryCard(
+    label: String,
+    value: String,
+    palette: SummaryCardPalette,
+    valueFontSize: TextUnit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = palette.background,
+        border = BorderStroke(1.dp, palette.border),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = palette.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                fontSize = valueFontSize,
+                lineHeight = 16.5.sp,
+                fontWeight = FontWeight.Black,
+                color = palette.value,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatementFinalDueCard(
+    monthData: MonthStatementData,
+    isDark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val palette = finalDuePalette(hasDue = monthData.finalDue > BigDecimal.ZERO, isDark = isDark)
+    val badgeColor = if (monthData.isPaid) Color(0xFF10B981) else Color(0xFFEF4444)
+    val badgeText = if (monthData.isPaid) "PAID" else "PENDING"
+    val finalDueLabel = stringResource(R.string.final_due).replace(":", "").trim().ifBlank { "Final Due" }
+
+    Surface(
+        modifier = modifier,
+        color = palette.background,
+        border = BorderStroke(1.dp, palette.border),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = finalDueLabel,
+                fontSize = 11.5.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = palette.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "₹${monthData.finalDue.toCleanString()}",
+                    fontSize = 14.5.sp,
+                    lineHeight = 16.5.sp,
+                    fontWeight = FontWeight.Black,
+                    color = palette.value,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = badgeColor
+                ) {
+                    Text(
+                        text = badgeText,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatementSettlementBanner(
+    postMonthPayments: List<Payment>,
+    isDark: Boolean
+) {
+    val postPaidTotal = postMonthPayments.sumOf { it.amount }
+    val bgColor = if (isDark) Color(0xFF064E3B).copy(alpha = 0.35f) else Color(0xFFF0FDF4)
+    val borderColor = if (isDark) Color(0xFF059669).copy(alpha = 0.4f) else Color(0xFF86EFAC)
+    val textColor = if (isDark) Color(0xFF6EE7B7) else Color(0xFF065F46)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Text(
+            text = "Settlement: -₹$postPaidTotal paid in subsequent month",
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            fontSize = 12.sp,
+            color = textColor,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun StatementLedgerTable(
+    currentMonthData: MonthStatementData?,
+    isWideScreen: Boolean,
+    isDark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val tableHeaderColor = if (isDark) Color(0xFF1E293B) else MaterialTheme.colorScheme.primary
+    val tableScrollState = rememberScrollState()
+    val daysMap = remember(currentMonthData) {
+        currentMonthData?.days?.associateBy { it.day } ?: emptyMap()
+    }
+    val daysInMonth = remember(currentMonthData) {
+        currentMonthData?.days?.size ?: 31
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        // 16 * 16 Table Header (Date, Morning, Evening, Payment on Left & Right)
+        Surface(
+            color = tableHeaderColor,
+            shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 1.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DayHalfHeader(isWide = isWideScreen, isDark = isDark, modifier = Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .width(1.5.dp)
+                        .height(16.dp)
+                        .background(Color.White.copy(alpha = 0.45f))
+                )
+                DayHalfHeader(isWide = isWideScreen, isDark = isDark, modifier = Modifier.weight(1f))
+            }
+        }
+
+        // 16 * 16 Table Rows
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(tableScrollState)
+        ) {
+            for (i in 1..16) {
+                val rightDay = i + 16
+                val validRightDay = if (rightDay <= daysInMonth) rightDay else null
+                StatementLedgerPairRow(
+                    rowIndex = i,
+                    leftDay = i,
+                    leftItem = daysMap[i],
+                    rightDay = validRightDay,
+                    rightItem = validRightDay?.let { daysMap[it] },
+                    isDark = isDark
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatementLedgerPairRow(
+    rowIndex: Int,
+    leftDay: Int,
+    leftItem: DayStatementItem?,
+    rightDay: Int?,
+    rightItem: DayStatementItem?,
+    isDark: Boolean
+) {
+    val altBg = if (isDark) Color(0xFF1E293B).copy(alpha = 0.55f) else Color(0xFFF1F5F9)
+    val rowBg = if (rowIndex % 2 == 0) MaterialTheme.colorScheme.surface else altBg
+
+    Surface(
+        color = rowBg,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .padding(horizontal = 1.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DayHalfRow(
+                dayNum = leftDay,
+                dayItem = leftItem,
+                isDark = isDark,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .width(1.5.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            )
+            DayHalfRow(
+                dayNum = rightDay,
+                dayItem = rightItem,
+                isDark = isDark,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+    HorizontalDivider(
+        thickness = 0.6.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+    )
+}
+
+@Composable
+private fun StatementActionButtons(
+    onOpenPdf: () -> Unit,
+    onShare: () -> Unit,
+    onSave: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedButton(
+            onClick = onOpenPdf,
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp),
+            shape = RoundedCornerShape(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.pdf_view),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        FilledTonalButton(
+            onClick = onShare,
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp),
+            shape = RoundedCornerShape(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Share,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.share),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Button(
+            onClick = onSave,
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp),
+            shape = RoundedCornerShape(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.save),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -2502,159 +2779,177 @@ private fun DayHalfRow(
     isDark: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val mornQtyColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8)
+    val eveQtyColor = if (isDark) Color(0xFFC084FC) else Color(0xFF6D28D9)
+    val amtColor = if (isDark) Color(0xFFE2E8F0) else Color(0xFF0F172A)
+
     Row(
         modifier = modifier.padding(vertical = 2.dp, horizontal = 1.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier.weight(0.58f),
-            contentAlignment = Alignment.Center
-        ) {
-            if (dayNum != null) {
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = if (isDark) Color(0xFF334155).copy(alpha = 0.75f) else Color(0xFFE2E8F0),
-                    modifier = Modifier.padding(vertical = 1.dp)
-                ) {
-                    Text(
-                        text = String.format(Locale.US, "%02d", dayNum),
-                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.5.dp),
-                        fontSize = 12.sp,
-                        lineHeight = 13.sp,
-                        fontWeight = FontWeight.Black,
-                        color = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            } else {
+        DayDateCell(
+            dayNum = dayNum,
+            isDark = isDark,
+            modifier = Modifier.weight(0.58f)
+        )
+        DaySessionCell(
+            qty = dayItem?.mornQty ?: BigDecimal.ZERO,
+            amt = dayItem?.mornAmt ?: BigDecimal.ZERO,
+            qtyColor = mornQtyColor,
+            amtColor = amtColor,
+            modifier = Modifier.weight(1.22f)
+        )
+        DaySessionCell(
+            qty = dayItem?.eveQty ?: BigDecimal.ZERO,
+            amt = dayItem?.eveAmt ?: BigDecimal.ZERO,
+            qtyColor = eveQtyColor,
+            amtColor = amtColor,
+            modifier = Modifier.weight(1.22f)
+        )
+        DayPaymentCell(
+            paymentAmt = dayItem?.paymentAmt ?: BigDecimal.ZERO,
+            isDark = isDark,
+            modifier = Modifier.weight(1.13f)
+        )
+    }
+}
+
+@Composable
+private fun DayDateCell(
+    dayNum: Int?,
+    isDark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = if (isDark) Color(0xFF334155).copy(alpha = 0.75f) else Color(0xFFE2E8F0)
+    val textColor = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        if (dayNum != null) {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = bgColor,
+                modifier = Modifier.padding(vertical = 1.dp)
+            ) {
                 Text(
-                    text = "-",
+                    text = String.format(Locale.US, "%02d", dayNum),
+                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.5.dp),
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                    textAlign = TextAlign.Center
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Black,
+                    color = textColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
+        } else {
+            Text(
+                text = "-",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                textAlign = TextAlign.Center
+            )
         }
-        Box(
-            modifier = Modifier.weight(1.22f),
-            contentAlignment = Alignment.Center
-        ) {
-            if (dayItem != null && (dayItem.mornQty > BigDecimal.ZERO || dayItem.mornAmt > BigDecimal.ZERO)) {
-                val q = dayItem.mornQty.toCleanString()
-                val a = dayItem.mornAmt.toCleanString()
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = "${q}L",
-                        fontSize = 12.5.sp,
-                        lineHeight = 13.5.sp,
-                        fontWeight = FontWeight.Black,
-                        color = if (isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Text(
-                        text = "₹$a",
-                        fontSize = 11.5.sp,
-                        lineHeight = 12.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isDark) Color(0xFFE2E8F0) else Color(0xFF0F172A),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            } else {
+    }
+}
+
+@Composable
+private fun DaySessionCell(
+    qty: BigDecimal,
+    amt: BigDecimal,
+    qtyColor: Color,
+    amtColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val hasEntry = qty > BigDecimal.ZERO || amt > BigDecimal.ZERO
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        if (hasEntry) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
                 Text(
-                    text = "-",
+                    text = "${qty.toCleanString()}L",
                     fontSize = 12.5.sp,
+                    lineHeight = 13.5.sp,
+                    fontWeight = FontWeight.Black,
+                    color = qtyColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = "₹${amt.toCleanString()}",
+                    fontSize = 11.5.sp,
+                    lineHeight = 12.5.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                    textAlign = TextAlign.Center
+                    color = amtColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
+        } else {
+            Text(
+                text = "-",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                textAlign = TextAlign.Center
+            )
         }
-        Box(
-            modifier = Modifier.weight(1.22f),
-            contentAlignment = Alignment.Center
-        ) {
-            if (dayItem != null && (dayItem.eveQty > BigDecimal.ZERO || dayItem.eveAmt > BigDecimal.ZERO)) {
-                val q = dayItem.eveQty.toCleanString()
-                val a = dayItem.eveAmt.toCleanString()
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = "${q}L",
-                        fontSize = 12.5.sp,
-                        lineHeight = 13.5.sp,
-                        fontWeight = FontWeight.Black,
-                        color = if (isDark) Color(0xFFC084FC) else Color(0xFF6D28D9),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Text(
-                        text = "₹$a",
-                        fontSize = 11.5.sp,
-                        lineHeight = 12.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isDark) Color(0xFFE2E8F0) else Color(0xFF0F172A),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            } else {
+    }
+}
+
+@Composable
+private fun DayPaymentCell(
+    paymentAmt: BigDecimal,
+    isDark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = if (isDark) Color(0xFF064E3B).copy(alpha = 0.7f) else Color(0xFFDCFCE7)
+    val borderColor = if (isDark) Color(0xFF10B981).copy(alpha = 0.7f) else Color(0xFF4ADE80)
+    val textColor = if (isDark) Color(0xFF6EE7B7) else Color(0xFF065F46)
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        if (paymentAmt > BigDecimal.ZERO) {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = bgColor,
+                border = BorderStroke(0.7.dp, borderColor),
+                modifier = Modifier.padding(horizontal = 1.dp, vertical = 1.dp)
+            ) {
                 Text(
-                    text = "-",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                    textAlign = TextAlign.Center
+                    text = "₹${paymentAmt.toCleanString()}",
+                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.5.dp),
+                    fontSize = 11.5.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Black,
+                    color = textColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
-        }
-        Box(
-            modifier = Modifier.weight(1.13f),
-            contentAlignment = Alignment.Center
-        ) {
-            if (dayItem != null && dayItem.paymentAmt > BigDecimal.ZERO) {
-                val p = dayItem.paymentAmt.toCleanString()
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = if (isDark) Color(0xFF064E3B).copy(alpha = 0.7f) else Color(0xFFDCFCE7),
-                    border = BorderStroke(0.7.dp, if (isDark) Color(0xFF10B981).copy(alpha = 0.7f) else Color(0xFF4ADE80)),
-                    modifier = Modifier.padding(horizontal = 1.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = "₹$p",
-                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.5.dp),
-                        fontSize = 11.5.sp,
-                        lineHeight = 13.sp,
-                        fontWeight = FontWeight.Black,
-                        color = if (isDark) Color(0xFF6EE7B7) else Color(0xFF065F46),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            } else {
-                Text(
-                    text = "-",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                    textAlign = TextAlign.Center
-                )
-            }
+        } else {
+            Text(
+                text = "-",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

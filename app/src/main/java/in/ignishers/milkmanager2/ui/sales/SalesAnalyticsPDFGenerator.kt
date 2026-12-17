@@ -15,6 +15,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/**
+ * Generator producing formatted A4 executive PDF reports for Sales & Analytics.
+ *
+ * Renders KPI cards (revenue, milk volume, collections, pending dues),
+ * monthly breakdown tables, route distributions, and top credit debtors.
+ *
+ * @param context Application context for caching output files.
+ * @param filterLabel Active period description (e.g. "Year 2026").
+ * @param overview High-level metrics container.
+ * @param monthlySales Monthly volume and financial metrics.
+ * @param routeSales Route performance data.
+ * @param topDue Top debtors list.
+ */
 class SalesAnalyticsPDFGenerator(
     private val context: Context,
     private val filterLabel: String,
@@ -28,6 +41,7 @@ class SalesAnalyticsPDFGenerator(
         const val PAGE_HEIGHT = 842
         const val MARGIN = 36f
     }
+
 
     private val colorPrimary = Color.parseColor("#1E3A8A") // Deep Royal Navy
     private val colorRevenue = Color.parseColor("#4F46E5") // Indigo
@@ -107,6 +121,11 @@ class SalesAnalyticsPDFGenerator(
         color = colorBorder
     }
 
+    /**
+     * Builds and saves the PDF report document to the app's cache directory.
+     *
+     * @return Generated [File], or null if document writing failed.
+     */
     fun generatePDF(): File? {
         val document = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
@@ -140,17 +159,55 @@ class SalesAnalyticsPDFGenerator(
         y += cardHeight + 20f
 
         // 3. Monthly Breakdown Table
+        val tableWidth = PAGE_WIDTH - (MARGIN * 2)
+        y = drawMonthlyBreakdownTable(canvas, y, tableWidth)
+
+        // 4. Route / Area Sales Breakdown
+        if (routeSales.isNotEmpty() && y < PAGE_HEIGHT - 160f) {
+            y = drawRouteBreakdownTable(canvas, y, tableWidth)
+        }
+
+        // 5. Top Due Debtors Section
+        if (topDue.isNotEmpty() && y < PAGE_HEIGHT - 90f) {
+            drawTopDueSection(canvas, y, tableWidth)
+        }
+
+        // Footer
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorTextMuted
+            textSize = 7.5f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("Generated automatically by MilkManager 2.0 • Advanced Dairy Operations System", PAGE_WIDTH / 2f, PAGE_HEIGHT - 16f, footerPaint)
+
+        document.finishPage(page)
+
+        val fileName = "Sales_Audit_Report_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.pdf"
+        val outDir = File(context.cacheDir, "reports").apply { if (!exists()) mkdirs() }
+        val file = File(outDir, fileName)
+
+        return try {
+            document.writeTo(FileOutputStream(file))
+            file
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        } finally {
+            document.close()
+        }
+    }
+
+    private fun drawMonthlyBreakdownTable(canvas: Canvas, startY: Float, tableWidth: Float): Float {
+        var y = startY
         canvas.drawText("MONTHLY SALES & COLLECTION BREAKDOWN", MARGIN, y, sectionPaint)
         y += 10f
 
-        val tableWidth = PAGE_WIDTH - (MARGIN * 2)
-        val colW1 = tableWidth * 0.22f // Month
-        val colW2 = tableWidth * 0.18f // Milk
-        val colW3 = tableWidth * 0.20f // Revenue
-        val colW4 = tableWidth * 0.20f // Collected
-        val colW5 = tableWidth * 0.20f // Gap
+        val colW1 = tableWidth * 0.22f
+        val colW2 = tableWidth * 0.18f
+        val colW3 = tableWidth * 0.20f
+        val colW4 = tableWidth * 0.20f
+        val colW5 = tableWidth * 0.20f
 
-        // Table Header
         rectPaint.color = colorPrimary
         canvas.drawRoundRect(RectF(MARGIN, y, MARGIN + tableWidth, y + 18f), 4f, 4f, rectPaint)
 
@@ -193,15 +250,13 @@ class SalesAnalyticsPDFGenerator(
             canvas.drawText(formatCurrency(item.collected), colX + colW4 - 16f, y + 11f, rightAlignPaint)
             colX += colW4
 
-            val gapColor = if (item.gap <= BigDecimal.ZERO) colorCollected else colorDue
-            rightAlignBoldPaint.color = gapColor
+            rightAlignBoldPaint.color = if (item.gap <= BigDecimal.ZERO) colorCollected else colorDue
             canvas.drawText(formatCurrency(item.gap), colX + colW5 - 16f, y + 11f, rightAlignBoldPaint)
 
             y += 16f
             isAlt = !isAlt
         }
 
-        // Monthly Summary Row
         rectPaint.color = Color.parseColor("#F1F5F9")
         canvas.drawRect(RectF(MARGIN, y, MARGIN + tableWidth, y + 18f), rectPaint)
         canvas.drawLine(MARGIN, y + 18f, MARGIN + tableWidth, y + 18f, strokePaint)
@@ -219,102 +274,78 @@ class SalesAnalyticsPDFGenerator(
         val totGap = sumRev.subtract(sumCol)
         rightAlignBoldPaint.color = if (totGap <= BigDecimal.ZERO) colorCollected else colorDue
         canvas.drawText(formatCurrency(totGap), colX + colW5 - 16f, y + 12f, rightAlignBoldPaint)
-        y += 26f
+        return y + 26f
+    }
 
-        // 4. Route / Area Sales Breakdown
-        if (routeSales.isNotEmpty() && y < PAGE_HEIGHT - 160f) {
-            canvas.drawText("ROUTE & COLONY DISTRIBUTION", MARGIN, y, sectionPaint)
-            y += 10f
+    private fun drawRouteBreakdownTable(canvas: Canvas, startY: Float, tableWidth: Float): Float {
+        var y = startY
+        canvas.drawText("ROUTE & COLONY DISTRIBUTION", MARGIN, y, sectionPaint)
+        y += 10f
 
-            rectPaint.color = colorRevenue
-            canvas.drawRoundRect(RectF(MARGIN, y, MARGIN + tableWidth, y + 18f), 4f, 4f, rectPaint)
+        rectPaint.color = colorRevenue
+        canvas.drawRoundRect(RectF(MARGIN, y, MARGIN + tableWidth, y + 18f), 4f, 4f, rectPaint)
 
-            val rCol1 = tableWidth * 0.32f
-            val rCol2 = tableWidth * 0.16f
-            val rCol3 = tableWidth * 0.18f
-            val rCol4 = tableWidth * 0.18f
-            val rCol5 = tableWidth * 0.16f
+        val rCol1 = tableWidth * 0.32f
+        val rCol2 = tableWidth * 0.16f
+        val rCol3 = tableWidth * 0.18f
+        val rCol4 = tableWidth * 0.18f
+        val rCol5 = tableWidth * 0.16f
+
+        var colX = MARGIN + 8f
+        canvas.drawText("ROUTE NAME", colX, y + 12f, tableHeaderPaint)
+        colX += rCol1
+        canvas.drawText("CUSTOMERS", colX, y + 12f, tableHeaderPaint)
+        colX += rCol2
+        canvas.drawText("MILK (L)", colX, y + 12f, tableHeaderPaint)
+        colX += rCol3
+        canvas.drawText("REVENUE (₹)", colX, y + 12f, tableHeaderPaint)
+        colX += rCol4
+        canvas.drawText("DUE (₹)", colX, y + 12f, tableHeaderPaint)
+        y += 18f
+
+        var isAlt = false
+        for (r in routeSales.take(6)) {
+            if (isAlt) {
+                rectPaint.color = colorBgRowAlt
+                canvas.drawRect(RectF(MARGIN, y, MARGIN + tableWidth, y + 15f), rectPaint)
+            }
+            canvas.drawLine(MARGIN, y + 15f, MARGIN + tableWidth, y + 15f, strokePaint)
 
             colX = MARGIN + 8f
-            canvas.drawText("ROUTE NAME", colX, y + 12f, tableHeaderPaint)
+            canvas.drawText(r.routeName, colX, y + 11f, textBoldPaint)
             colX += rCol1
-            canvas.drawText("CUSTOMERS", colX, y + 12f, tableHeaderPaint)
+            canvas.drawText("${r.customerCount}", colX + rCol2 - 16f, y + 11f, rightAlignPaint)
             colX += rCol2
-            canvas.drawText("MILK (L)", colX, y + 12f, tableHeaderPaint)
+            canvas.drawText(formatQuantity(r.milkSold), colX + rCol3 - 16f, y + 11f, rightAlignPaint)
             colX += rCol3
-            canvas.drawText("REVENUE (₹)", colX, y + 12f, tableHeaderPaint)
+            canvas.drawText(formatCurrency(r.revenue), colX + rCol4 - 16f, y + 11f, rightAlignPaint)
             colX += rCol4
-            canvas.drawText("DUE (₹)", colX, y + 12f, tableHeaderPaint)
+            rightAlignBoldPaint.color = if (r.pendingDue > BigDecimal.ZERO) colorDue else colorCollected
+            canvas.drawText(formatCurrency(r.pendingDue), colX + rCol5 - 16f, y + 11f, rightAlignBoldPaint)
+
+            y += 15f
+            isAlt = !isAlt
+        }
+        return y + 16f
+    }
+
+    private fun drawTopDueSection(canvas: Canvas, startY: Float, tableWidth: Float) {
+        var y = startY
+        canvas.drawText("TOP OUTSTANDING DUES (ACTIONABLE RECOVERY LIST)", MARGIN, y, sectionPaint)
+        y += 10f
+
+        for ((idx, cust) in topDue.take(4).withIndex()) {
+            val debtorBox = RectF(MARGIN, y, MARGIN + tableWidth, y + 16f)
+            rectPaint.color = Color.parseColor("#FFF1F2")
+            canvas.drawRoundRect(debtorBox, 3f, 3f, rectPaint)
+
+            textBoldPaint.color = colorDue
+            canvas.drawText("#${idx + 1}  ${cust.customerName} (${cust.routeName ?: "Direct"})", MARGIN + 8f, y + 11f, textBoldPaint)
+
+            rightAlignBoldPaint.color = colorDue
+            canvas.drawText("Pending: ₹${formatCurrency(cust.currentDue)}", MARGIN + tableWidth - 8f, y + 11f, rightAlignBoldPaint)
+
             y += 18f
-
-            isAlt = false
-            for (r in routeSales.take(6)) {
-                if (isAlt) {
-                    rectPaint.color = colorBgRowAlt
-                    canvas.drawRect(RectF(MARGIN, y, MARGIN + tableWidth, y + 15f), rectPaint)
-                }
-                canvas.drawLine(MARGIN, y + 15f, MARGIN + tableWidth, y + 15f, strokePaint)
-
-                colX = MARGIN + 8f
-                canvas.drawText(r.routeName, colX, y + 11f, textBoldPaint)
-                colX += rCol1
-                canvas.drawText("${r.customerCount}", colX + rCol2 - 16f, y + 11f, rightAlignPaint)
-                colX += rCol2
-                canvas.drawText(formatQuantity(r.milkSold), colX + rCol3 - 16f, y + 11f, rightAlignPaint)
-                colX += rCol3
-                canvas.drawText(formatCurrency(r.revenue), colX + rCol4 - 16f, y + 11f, rightAlignPaint)
-                colX += rCol4
-                rightAlignBoldPaint.color = if (r.pendingDue > BigDecimal.ZERO) colorDue else colorCollected
-                canvas.drawText(formatCurrency(r.pendingDue), colX + rCol5 - 16f, y + 11f, rightAlignBoldPaint)
-
-                y += 15f
-                isAlt = !isAlt
-            }
-            y += 16f
-        }
-
-        // 5. Top Due Debtors Section
-        if (topDue.isNotEmpty() && y < PAGE_HEIGHT - 90f) {
-            canvas.drawText("TOP OUTSTANDING DUES (ACTIONABLE RECOVERY LIST)", MARGIN, y, sectionPaint)
-            y += 10f
-
-            for ((idx, cust) in topDue.take(4).withIndex()) {
-                val debtorBox = RectF(MARGIN, y, MARGIN + tableWidth, y + 16f)
-                rectPaint.color = Color.parseColor("#FFF1F2")
-                canvas.drawRoundRect(debtorBox, 3f, 3f, rectPaint)
-
-                textBoldPaint.color = colorDue
-                canvas.drawText("#${idx + 1}  ${cust.customerName} (${cust.routeName ?: "Direct"})", MARGIN + 8f, y + 11f, textBoldPaint)
-
-                rightAlignBoldPaint.color = colorDue
-                canvas.drawText("Pending: ₹${formatCurrency(cust.currentDue)}", MARGIN + tableWidth - 8f, y + 11f, rightAlignBoldPaint)
-
-                y += 18f
-            }
-        }
-
-        // Footer
-        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = colorTextMuted
-            textSize = 7.5f
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText("Generated automatically by MilkManager 2.0 • Advanced Dairy Operations System", PAGE_WIDTH / 2f, PAGE_HEIGHT - 16f, footerPaint)
-
-        document.finishPage(page)
-
-        val fileName = "Sales_Audit_Report_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.pdf"
-        val outDir = File(context.cacheDir, "reports").apply { if (!exists()) mkdirs() }
-        val file = File(outDir, fileName)
-
-        return try {
-            document.writeTo(FileOutputStream(file))
-            file
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        } finally {
-            document.close()
         }
     }
 
