@@ -6,6 +6,7 @@ import `in`.ignishers.milkmanager2.database.CustomerRepository
 import `in`.ignishers.milkmanager2.database.DailyTransactionRoomDao
 import `in`.ignishers.milkmanager2.database.MilkRateRepository
 import `in`.ignishers.milkmanager2.database.PaymentRepository
+import `in`.ignishers.milkmanager2.database.cleanDecimal
 import `in`.ignishers.milkmanager2.models.Customer
 import `in`.ignishers.milkmanager2.models.DailyTransaction
 import `in`.ignishers.milkmanager2.models.Payment
@@ -30,6 +31,17 @@ import java.util.Locale
 import `in`.ignishers.milkmanager2.R
 import `in`.ignishers.milkmanager2.ui.BaseViewModel
 
+/**
+ * ViewModel managing the Point of Sale (POS) flow for daily milk distribution.
+ *
+ * Supports fast quantity logging, default quantity delivery, route cycling (next/previous customer),
+ * customer statement compilation, payment collections, and PDF invoice generation.
+ *
+ * @param customerRepository Repository providing customer data.
+ * @param transactionDao DAO for recording and querying daily transactions.
+ * @param milkRateRepository Repository providing active selling rates.
+ * @param paymentRepository Repository for customer payment collections.
+ */
 class PointOfSaleViewModel(
     private val customerRepository: CustomerRepository,
     private val transactionDao: DailyTransactionRoomDao,
@@ -38,6 +50,11 @@ class PointOfSaleViewModel(
 ) : BaseViewModel() {
 
     companion object {
+        /**
+         * Resolves the current default delivery shift ("Morning" or "Evening") based on local device time.
+         *
+         * @return "Morning" between 05:00 and 15:59, otherwise "Evening".
+         */
         fun determineSessionForTime(): String {
             val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
             return if (hour in 5..15) "Morning" else "Evening"
@@ -45,29 +62,38 @@ class PointOfSaleViewModel(
     }
     
     private val _customer = MutableStateFlow<Customer?>(null)
+    /** Current customer being served. */
     val customer: StateFlow<Customer?> = _customer
     
     private val _currentDate = MutableStateFlow(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()))
+    /** Active transaction date formatted as YYYY-MM-DD. */
     val currentDate: StateFlow<String> = _currentDate
     
     private var isManualSessionSelected = false
 
     private val _session = MutableStateFlow(determineSessionForTime())
+    /** Active delivery shift session ("Morning" or "Evening"). */
     val session: StateFlow<String> = _session
     
     private val _quantity = MutableStateFlow(BigDecimal.ZERO)
+    /** Staged milk quantity in litres. */
     val quantity: StateFlow<BigDecimal> = _quantity
     
     private val _amount = MutableStateFlow(BigDecimal.ZERO)
+    /** Calculated cost for the staged quantity based on [milkRate]. */
     val amount: StateFlow<BigDecimal> = _amount
     
     private val _milkRate = MutableStateFlow(BigDecimal("60.0"))
+    /** Active milk selling price per litre. */
     val milkRate: StateFlow<BigDecimal> = _milkRate
 
+    /** Transactions logged for the current customer on the selected date. */
     val todayTransactions = MutableStateFlow<List<DailyTransaction>>(emptyList())
+    /** Payments logged for the current customer on the selected date. */
     val todayPayments = MutableStateFlow<List<Payment>>(emptyList())
 
     private val _routeCustomers = MutableStateFlow<List<Customer>>(emptyList())
+    /** List of customers on the same route as the active customer. */
     val routeCustomers: StateFlow<List<Customer>> = _routeCustomers
 
     private var currentRouteId: Long? = null
@@ -75,11 +101,13 @@ class PointOfSaleViewModel(
     private var routeCustomersJob: Job? = null
 
     private val _currentMonthBill = MutableStateFlow(BigDecimal.ZERO)
+    /** Total billed amount for the current customer in the active month. */
     val currentMonthBill: StateFlow<BigDecimal> = _currentMonthBill
 
+    /** Outstanding customer due balance carried forward from previous months. */
     val lastMonthDue: StateFlow<BigDecimal> = combine(_customer, _currentMonthBill) { cust, bill ->
-        val total = cust?.currentDue ?: BigDecimal.ZERO
-        total.subtract(bill)
+        val total = (cust?.currentDue ?: BigDecimal.ZERO).cleanDecimal()
+        total.subtract(bill.cleanDecimal()).cleanDecimal()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BigDecimal.ZERO)
 
     init {
@@ -96,7 +124,13 @@ class PointOfSaleViewModel(
         }
     }
     
+    /**
+     * Loads the customer profile, route peers, active rates, and today's transactions.
+     *
+     * @param customerId ID of the customer to load.
+     */
     fun loadCustomer(customerId: Long) {
+
         customerFlowJob?.cancel()
         customerFlowJob = viewModelScope.launch {
             val cust = customerRepository.getCustomerById(customerId)
@@ -150,12 +184,18 @@ class PointOfSaleViewModel(
 
             launch {
                 transactionDao.getCurrentMonthMilkTotalFlow(customerId, startOfMonth, endOfMonth).collect { total ->
-                    _currentMonthBill.value = total ?: BigDecimal.ZERO
+                    _currentMonthBill.value = (total ?: BigDecimal.ZERO).cleanDecimal()
                 }
             }
         }
     }
 
+    /**
+     * Cycles to the next or previous customer in the active route sequence.
+     *
+     * @param isNext True for next customer, false for previous.
+     * @return String resource ID if navigation failed, or null if successful.
+     */
     fun navigateCustomer(isNext: Boolean): Int? {
         val currentList = _routeCustomers.value
         val currentCust = _customer.value ?: return R.string.customer_not_loaded
@@ -191,6 +231,12 @@ class PointOfSaleViewModel(
         }
     }
     
+    /**
+     * Changes the active shift session.
+     *
+     * @param newSession Session name ("Morning" or "Evening").
+     * @param isManual True if manually selected by user (disables auto-switching).
+     */
     fun setSession(newSession: String, isManual: Boolean = true) {
         if (isManual) {
             isManualSessionSelected = true
@@ -203,15 +249,28 @@ class PointOfSaleViewModel(
         }
     }
     
+    /**
+     * Manually updates the staged quantity and recalculates the total amount.
+     *
+     * @param newQuantity New volume in litres.
+     */
     fun setQuantity(newQuantity: BigDecimal) {
         _quantity.value = newQuantity
         calculateAmount()
     }
     
+    /**
+     * Recalculates total billing amount based on current quantity and active rate.
+     */
     private fun calculateAmount() {
         _amount.value = _quantity.value.multiply(_milkRate.value).setScale(2, RoundingMode.HALF_UP)
     }
     
+    /**
+     * Toggles whether the active customer participates in automated background entries.
+     *
+     * @param enabled True to enable auto-entry, false to disable.
+     */
     fun toggleCustomerAutoEntry(enabled: Boolean) {
         launchSafe {
             val cust = _customer.value ?: return@launchSafe
@@ -222,6 +281,11 @@ class PointOfSaleViewModel(
         }
     }
 
+    /**
+     * Logs a quick delivery entry from one of the preset quick options (e.g. "+1L", "Default", "Custom").
+     *
+     * @param optionKey Predefined key identifying the quick entry action.
+     */
     fun addQuickEntry(optionKey: String) {
         launchSafe {
             val cust = _customer.value ?: return@launchSafe
@@ -285,12 +349,20 @@ class PointOfSaleViewModel(
                 timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
             )
             transactionDao.insert(transaction)
-            cust.currentDue = (cust.currentDue ?: BigDecimal.ZERO).add(amt)
+            cust.currentDue = (cust.currentDue ?: BigDecimal.ZERO).add(amt).cleanDecimal()
             customerRepository.update(cust)
             _customer.value = customerRepository.getCustomerById(cust.id ?: return@launchSafe)
         }
     }
 
+    /**
+     * Adds an ad-hoc or extra milk delivery entry manually specifying date, shift, unit, and value.
+     *
+     * @param date Date formatted as YYYY-MM-DD.
+     * @param session Delivery session ("Morning" or "Evening").
+     * @param entryType Measurement unit ("Litres", "ml", or "Rupee").
+     * @param inputValue Numeric value in the specified unit.
+     */
     fun addManualEntry(
         date: String,
         session: String,
@@ -302,18 +374,18 @@ class PointOfSaleViewModel(
             val rate = _milkRate.value
             val (qty, amt) = when (entryType) {
                 "Litres" -> {
-                    val q = inputValue.setScale(2, RoundingMode.HALF_UP)
-                    val a = q.multiply(rate).setScale(2, RoundingMode.HALF_UP)
+                    val q = inputValue.cleanDecimal()
+                    val a = q.multiply(rate).cleanDecimal()
                     q to a
                 }
                 "ml" -> {
-                    val q = inputValue.divide(BigDecimal("1000"), 3, RoundingMode.HALF_UP)
-                    val a = q.multiply(rate).setScale(2, RoundingMode.HALF_UP)
+                    val q = inputValue.divide(BigDecimal("1000"), 2, RoundingMode.HALF_UP).cleanDecimal()
+                    val a = q.multiply(rate).cleanDecimal()
                     q to a
                 }
                 "Rupee" -> {
-                    val a = inputValue.setScale(2, RoundingMode.HALF_UP)
-                    val q = if (rate > BigDecimal.ZERO) a.divide(rate, 2, RoundingMode.HALF_UP) else BigDecimal.ZERO
+                    val a = inputValue.cleanDecimal()
+                    val q = if (rate > BigDecimal.ZERO) a.divide(rate, 2, RoundingMode.HALF_UP).cleanDecimal() else BigDecimal.ZERO
                     q to a
                 }
                 else -> return@launchSafe
@@ -329,29 +401,40 @@ class PointOfSaleViewModel(
                 timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
             )
             transactionDao.insert(transaction)
-            cust.currentDue = (cust.currentDue ?: BigDecimal.ZERO).add(amt)
+            cust.currentDue = (cust.currentDue ?: BigDecimal.ZERO).add(amt).cleanDecimal()
             customerRepository.update(cust)
             _customer.value = customerRepository.getCustomerById(cust.id ?: return@launchSafe)
         }
     }
 
+    /**
+     * Records a payment collection from the active customer and deducts the paid amount from their due.
+     *
+     * @param amount Payment amount collected.
+     * @param mode Payment method ("Cash", "UPI", etc.).
+     * @param date Date of collection formatted as YYYY-MM-DD.
+     */
     fun addPayment(amount: BigDecimal, mode: String, date: String = _currentDate.value) {
         launchSafe {
             val cust = _customer.value ?: return@launchSafe
+            val cleanAmount = amount.cleanDecimal()
             val payment = Payment(
                 customerId = cust.id ?: 0L,
                 date = date,
-                amount = amount,
+                amount = cleanAmount,
                 paymentMode = mode,
                 syncUpdatedAt = System.currentTimeMillis()
             )
             paymentRepository.insert(payment)
-            cust.currentDue = (cust.currentDue ?: BigDecimal.ZERO).subtract(amount)
+            cust.currentDue = (cust.currentDue ?: BigDecimal.ZERO).subtract(cleanAmount).cleanDecimal()
             customerRepository.update(cust)
             _customer.value = customerRepository.getCustomerById(cust.id ?: return@launchSafe)
         }
     }
 
+    /**
+     * Quickly records a standard delivery transaction matching the customer's default scheduled quantity for this session.
+     */
     fun addDefaultEntry() {
         launchSafe {
             val cust = _customer.value ?: return@launchSafe
@@ -370,34 +453,50 @@ class PointOfSaleViewModel(
                 timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
             )
             transactionDao.insert(transaction)
-            cust.currentDue = (cust.currentDue ?: BigDecimal.ZERO).add(amt)
+            cust.currentDue = (cust.currentDue ?: BigDecimal.ZERO).add(amt).cleanDecimal()
             customerRepository.update(cust)
             _customer.value = customerRepository.getCustomerById(cust.id ?: return@launchSafe)
         }
     }
 
+    /**
+     * Deletes a milk transaction and reverses its billed charge from the customer's due balance.
+     *
+     * @param transaction Transaction to remove.
+     */
     fun deleteMilkTransaction(transaction: DailyTransaction) {
         launchSafe {
             val cust = _customer.value ?: return@launchSafe
             transactionDao.delete(transaction.transactionId)
-            val reversedDue = (cust.currentDue ?: BigDecimal.ZERO).subtract(transaction.amount ?: BigDecimal.ZERO)
+            val reversedDue = (cust.currentDue ?: BigDecimal.ZERO).subtract(transaction.amount ?: BigDecimal.ZERO).cleanDecimal()
             cust.currentDue = reversedDue
             customerRepository.update(cust)
             _customer.value = customerRepository.getCustomerById(cust.id ?: return@launchSafe)
         }
     }
 
+    /**
+     * Deletes a payment record and restores the payment amount back into the customer's due balance.
+     *
+     * @param payment Payment to delete.
+     */
     fun deletePayment(payment: Payment) {
         launchSafe {
             val cust = _customer.value ?: return@launchSafe
             paymentRepository.delete(payment)
-            val restoredDue = (cust.currentDue ?: BigDecimal.ZERO).add(payment.amount)
+            val restoredDue = (cust.currentDue ?: BigDecimal.ZERO).add(payment.amount).cleanDecimal()
             cust.currentDue = restoredDue
             customerRepository.update(cust)
             _customer.value = customerRepository.getCustomerById(cust.id ?: return@launchSafe)
         }
     }
 
+    /**
+     * Modifies the customer's morning and evening default quota quantities.
+     *
+     * @param morningQty New morning default in litres.
+     * @param eveningQty New evening default in litres.
+     */
     fun updateDefaultQuantities(morningQty: BigDecimal, eveningQty: BigDecimal) {
         launchSafe {
             val cust = _customer.value ?: return@launchSafe
@@ -408,6 +507,12 @@ class PointOfSaleViewModel(
         }
     }
 
+    /**
+     * Compiles a monthly billing report statement for a specific year and month.
+     *
+     * @param yearMonth Target [YearMonth].
+     * @return Aggregated [BillReportData], or null if customer is unset.
+     */
     suspend fun getMonthlyBillReport(yearMonth: YearMonth): BillReportData? {
         val start = yearMonth.atDay(1).toString()
         val end = yearMonth.atEndOfMonth().toString()
@@ -416,6 +521,15 @@ class PointOfSaleViewModel(
         return generateBillReport(start, end, title, isLastMonth = isPastMonth)
     }
 
+    /**
+     * Compiles a comprehensive date-range billing statement for the customer.
+     *
+     * @param startDate Range start date (YYYY-MM-DD) or empty string for all time.
+     * @param endDate Range end date (YYYY-MM-DD) or empty string for all time.
+     * @param reportTitle Title header for the statement report.
+     * @param isLastMonth Whether this report covers a past month with settled payments.
+     * @return The aggregated [BillReportData], or null if customer is unset.
+     */
     suspend fun generateBillReport(
         startDate: String,
         endDate: String,
@@ -497,7 +611,7 @@ class PointOfSaleViewModel(
         val paySinceStart = paymentRepository.getPaymentsByDateRange(custId, firstMonthStart, _currentDate.value)
             .sumOf { it.amount }
 
-        var runningOpening = totalDueNow.subtract(milkSinceStart).add(paySinceStart)
+        var runningOpening = totalDueNow.subtract(milkSinceStart).add(paySinceStart).cleanDecimal()
         val monthFormatter = DateTimeFormatter.ofPattern("MMMM yyyy")
 
         for (mKey in sortedMonths) {
@@ -520,22 +634,22 @@ class PointOfSaleViewModel(
                 DayStatementItem(
                     day = dayNum,
                     date = fullDate,
-                    mornQty = morn.sumOf { it.quantity ?: BigDecimal.ZERO },
-                    mornAmt = morn.sumOf { it.amount ?: BigDecimal.ZERO },
-                    eveQty = eve.sumOf { it.quantity ?: BigDecimal.ZERO },
-                    eveAmt = eve.sumOf { it.amount ?: BigDecimal.ZERO },
-                    paymentAmt = dPays.sumOf { it.amount }
+                    mornQty = morn.sumOf { it.quantity ?: BigDecimal.ZERO }.cleanDecimal(),
+                    mornAmt = morn.sumOf { it.amount ?: BigDecimal.ZERO }.cleanDecimal(),
+                    eveQty = eve.sumOf { it.quantity ?: BigDecimal.ZERO }.cleanDecimal(),
+                    eveAmt = eve.sumOf { it.amount ?: BigDecimal.ZERO }.cleanDecimal(),
+                    paymentAmt = dPays.sumOf { it.amount }.cleanDecimal()
                 )
             }
 
-            val totalMilk = days.sumOf { it.mornQty + it.eveQty }
-            val totalBill = days.sumOf { it.mornAmt + it.eveAmt }
-            val paidInMonth = days.sumOf { it.paymentAmt }
+            val totalMilk = days.sumOf { it.mornQty + it.eveQty }.cleanDecimal()
+            val totalBill = days.sumOf { it.mornAmt + it.eveAmt }.cleanDecimal()
+            val paidInMonth = days.sumOf { it.paymentAmt }.cleanDecimal()
 
             val postPaysForThisMonth = if (isLastMonth && mKey == sortedMonths.last()) postMonthPays else emptyList()
-            val postPaidTotal = postPaysForThisMonth.sumOf { it.amount }
+            val postPaidTotal = postPaysForThisMonth.sumOf { it.amount }.cleanDecimal()
 
-            val finalDue = runningOpening.add(totalBill).subtract(paidInMonth).subtract(postPaidTotal)
+            val finalDue = runningOpening.add(totalBill).subtract(paidInMonth).subtract(postPaidTotal).cleanDecimal()
             val isPaid = finalDue <= BigDecimal.ZERO
 
             monthDataList.add(
@@ -553,10 +667,10 @@ class PointOfSaleViewModel(
                 )
             )
 
-            runningOpening = runningOpening.add(totalBill).subtract(paidInMonth)
+            runningOpening = runningOpening.add(totalBill).subtract(paidInMonth).cleanDecimal()
         }
 
-        val overallFinalDue = monthDataList.lastOrNull()?.finalDue ?: cust.currentDue ?: BigDecimal.ZERO
+        val overallFinalDue = (monthDataList.lastOrNull()?.finalDue ?: cust.currentDue ?: BigDecimal.ZERO).cleanDecimal()
 
         return BillReportData(
             customer = cust,
@@ -570,6 +684,17 @@ class PointOfSaleViewModel(
     }
 }
 
+/**
+ * Per-day breakdown in a customer billing statement.
+ *
+ * @property day Calendar day of month (1-31).
+ * @property date Full date string (YYYY-MM-DD).
+ * @property mornQty Litres delivered in morning shift.
+ * @property mornAmt Monetary cost of morning delivery.
+ * @property eveQty Litres delivered in evening shift.
+ * @property eveAmt Monetary cost of evening delivery.
+ * @property paymentAmt Total payments received on this day.
+ */
 data class DayStatementItem(
     val day: Int,
     val date: String,
@@ -580,6 +705,20 @@ data class DayStatementItem(
     val paymentAmt: BigDecimal = BigDecimal.ZERO
 )
 
+/**
+ * Statement metrics and day rows for a single calendar month.
+ *
+ * @property monthTitle Display header for the month (e.g. "January 2026").
+ * @property monthKey Month prefix identifier ("YYYY-MM").
+ * @property days List of daily itemized entries.
+ * @property openingBalance Balance carried forward at month start.
+ * @property totalMilk Total milk volume delivered in litres.
+ * @property totalBill Total milk charges billed.
+ * @property paidInMonth Payments collected during this calendar month.
+ * @property postMonthPayments Payments recorded after this month concluded.
+ * @property finalDue Net remaining balance owed at period end.
+ * @property isPaid True if the month's net balance is settled (<= 0).
+ */
 data class MonthStatementData(
     val monthTitle: String,
     val monthKey: String,
@@ -593,6 +732,17 @@ data class MonthStatementData(
     val isPaid: Boolean
 )
 
+/**
+ * Complete billing report model spanning one or multiple statement months.
+ *
+ * @property customer The [Customer] entity.
+ * @property title Report title header.
+ * @property months Itemized monthly statements.
+ * @property overallFinalDue Total cumulative due across all periods.
+ * @property allTransactions All associated transactions.
+ * @property allPayments All associated payments.
+ * @property postMonthPayments Payments received after the billing cutoff.
+ */
 data class BillReportData(
     val customer: Customer,
     val title: String,

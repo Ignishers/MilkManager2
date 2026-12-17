@@ -59,6 +59,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import `in`.ignishers.milkmanager2.R
+import `in`.ignishers.milkmanager2.database.toCleanString
 import `in`.ignishers.milkmanager2.ui.dashboard.UnitSegmentedButtons
 import org.koin.androidx.compose.koinViewModel
 import java.math.BigDecimal
@@ -79,6 +80,16 @@ sealed class TodayHistoryItem {
     data class Pay(val payment: Payment) : TodayHistoryItem()
 }
 
+/**
+ * Point of Sale (POS) screen for recording real-time customer milk deliveries.
+ *
+ * Displays customer balance, quick delivery quota buttons, session switcher (Morning/Evening),
+ * date controls, customer route navigation, statement previews, and payment collection actions.
+ *
+ * @param customerId ID of the customer initially being viewed.
+ * @param onBack Callback when navigating back.
+ * @param viewModel Injected [PointOfSaleViewModel].
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun PointOfSaleScreen(
@@ -142,7 +153,7 @@ fun PointOfSaleScreen(
                         )
                         if (customer?.currentDue != null && customer?.currentDue!! > BigDecimal.ZERO) {
                             Text(
-                                text = "Due: ₹${customer?.currentDue}",
+                                text = "Due: ₹${customer?.currentDue?.toCleanString() ?: "0"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.errorContainer
                             )
@@ -299,15 +310,15 @@ fun PointOfSaleScreen(
                             Text(stringResource(R.string.mobile_no), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 text = customer?.mobile?.takeIf { it.isNotBlank() } ?: "-",
-                                style = if (isCompactScreen) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(stringResource(R.string.total_due), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
-                                text = "₹${customer?.currentDue ?: BigDecimal.ZERO}",
-                                style = if (isCompactScreen) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                                text = "₹${(customer?.currentDue ?: BigDecimal.ZERO).toCleanString()}",
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if ((customer?.currentDue ?: BigDecimal.ZERO) > BigDecimal.ZERO) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                             )
@@ -328,17 +339,19 @@ fun PointOfSaleScreen(
                         Column(modifier = Modifier.weight(1f, fill = false)) {
                             Text(stringResource(R.string.last_month_due), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
-                                text = if (lastMonthDue > BigDecimal.ZERO) "₹$lastMonthDue" else "₹0",
-                                style = if (isCompactScreen) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                                text = if (lastMonthDue > BigDecimal.ZERO) "₹${lastMonthDue.toCleanString()}" else "₹0",
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = if (lastMonthDue > BigDecimal.ZERO) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                color = if (lastMonthDue > BigDecimal.ZERO) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(
                                 onClick = { openBillForMonth(YearMonth.now()) },
                                 shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = if (isCompactScreen) 8.dp else 12.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = if (isCompactScreen) 10.dp else 12.dp, vertical = 6.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.DateRange,
@@ -346,14 +359,14 @@ fun PointOfSaleScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.bill), fontWeight = FontWeight.Bold, fontSize = if (isCompactScreen) 12.sp else 14.sp)
+                                Text(stringResource(R.string.bill), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
                             Button(
                                 onClick = { showPaymentDialog = true },
                                 shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = if (isCompactScreen) 10.dp else 16.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = if (isCompactScreen) 12.dp else 16.dp, vertical = 6.dp)
                             ) {
-                                Text(stringResource(R.string.pay), fontWeight = FontWeight.Bold, fontSize = if (isCompactScreen) 12.sp else 14.sp)
+                                Text(stringResource(R.string.pay), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
                         }
                     }
@@ -415,7 +428,7 @@ fun PointOfSaleScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = "₹${milkRate}/L",
+                                text = "₹${milkRate.toCleanString()}/L",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
@@ -441,13 +454,21 @@ fun PointOfSaleScreen(
                             OutlinedButton(
                                 onClick = { showQuickMenu = true },
                                 modifier = Modifier.fillMaxWidth().height(48.dp),
-                                shape = RoundedCornerShape(10.dp)
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Text(stringResource(R.string.quick_qty), fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = stringResource(R.string.quick_qty),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
                                 }
@@ -520,11 +541,19 @@ fun PointOfSaleScreen(
                         Button(
                             onClick = { showManualEntrySheet = true },
                             modifier = Modifier.weight(1f).height(48.dp),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
                         ) {
                             Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.manual_entry), fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.manual_entry),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -549,7 +578,7 @@ fun PointOfSaleScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "₹$currentMonthBill",
+                            text = "₹${currentMonthBill.toCleanString()}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -570,7 +599,7 @@ fun PointOfSaleScreen(
                                 color = Color(0xFF10B981)
                             )
                             Text(
-                                text = "- ₹${lastMonthDue.abs()}",
+                                text = "- ₹${lastMonthDue.abs().toCleanString()}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF10B981)
@@ -595,7 +624,7 @@ fun PointOfSaleScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (remainingDue < BigDecimal.ZERO) "- ₹${remainingDue.abs()}" else "₹$remainingDue",
+                                text = if (remainingDue < BigDecimal.ZERO) "- ₹${remainingDue.abs().toCleanString()}" else "₹${remainingDue.toCleanString()}",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (remainingDue > BigDecimal.ZERO) MaterialTheme.colorScheme.error
@@ -671,7 +700,7 @@ fun PointOfSaleScreen(
                                                 }
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
-                                                    text = "${trans.quantity ?: 0} Litres",
+                                                    text = "${(trans.quantity ?: BigDecimal.ZERO).toCleanString()} Litres",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     fontWeight = FontWeight.Bold
                                                 )
@@ -685,7 +714,7 @@ fun PointOfSaleScreen(
                                             }
                                         }
                                         Text(
-                                            text = "+ ₹${trans.amount ?: 0}",
+                                            text = "+ ₹${(trans.amount ?: BigDecimal.ZERO).toCleanString()}",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.error
@@ -727,7 +756,7 @@ fun PointOfSaleScreen(
                                             )
                                         }
                                         Text(
-                                            text = "- ₹${pay.amount}",
+                                            text = "- ₹${pay.amount.toCleanString()}",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = Color(0xFF10B981)
@@ -892,6 +921,15 @@ fun PointOfSaleScreen(
     }
 }
 
+/**
+ * Modal bottom sheet for entering ad-hoc custom milk deliveries in Litres, Millilitres, or Rupee equivalents.
+ *
+ * @param initialDate Preselected transaction date (YYYY-MM-DD).
+ * @param initialSession Preselected delivery shift session ("Morning" or "Evening").
+ * @param milkRate Active price per litre for conversion.
+ * @param onDismiss Callback when dismissing the sheet.
+ * @param onSave Callback returning date, session, measurement unit, and numeric value.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ManualEntryBottomSheet(
@@ -1085,6 +1123,14 @@ fun ManualEntryBottomSheet(
     }
 }
 
+/**
+ * Dialog for collecting customer payments and choosing payment method (Cash or UPI).
+ *
+ * @param initialDate Date of payment collection.
+ * @param initialAmount Suggested prefilled payment amount.
+ * @param onDismiss Callback when dismissing the dialog.
+ * @param onSave Callback providing payment amount, mode, and date.
+ */
 @Composable
 fun RecordPaymentDialog(
     initialDate: String,
@@ -1162,6 +1208,14 @@ fun RecordPaymentDialog(
     )
 }
 
+/**
+ * Toggle button for selecting Morning or Evening delivery sessions.
+ *
+ * @param text Label text displayed on the button.
+ * @param isSelected Whether this session is currently active.
+ * @param onClick Callback triggered on click.
+ * @param modifier Optional layout modifier.
+ */
 @Composable
 fun SessionButton(text: String, isSelected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val containerColor = if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surfaceVariant
@@ -1176,10 +1230,21 @@ fun SessionButton(text: String, isSelected: Boolean, onClick: () -> Unit, modifi
     }
 }
 
+/**
+ * Action triggered on a customer billing statement: view preview, share PDF, or save to disk.
+ */
 enum class BillAction {
     VIEW, SHARE, SAVE
 }
 
+/**
+ * Dialog allowing modification of a customer's scheduled default morning and evening quotas.
+ *
+ * @param customer Customer entity being configured.
+ * @param milkRate Active price per litre for calculating estimated daily expenditure.
+ * @param onDismiss Callback when dismissing the dialog.
+ * @param onUpdate Callback returning updated morning and evening quota quantities.
+ */
 @Composable
 fun DefaultQuantityDialog(
     customer: Customer,
@@ -1345,6 +1410,14 @@ fun DefaultQuantityDialog(
     )
 }
 
+/**
+ * Dialog enabling custom date range or preset period selection (Current Month, Last Month, All Time)
+ * for generating customer account statements and bills.
+ *
+ * @param customer Customer entity.
+ * @param onDismiss Callback when dismissing the dialog.
+ * @param onGenerateReport Callback returning start date, end date, title, past-month flag, and requested [BillAction].
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BillDialog(
@@ -1801,6 +1874,16 @@ fun BillDialog(
     )
 }
 
+/**
+ * Full-screen statement preview dialog rendering the calendar-grid ledger of milk deliveries and payments.
+ *
+ * @param reportData Aggregated billing data transfer object.
+ * @param onDismiss Callback when closing the preview.
+ * @param onShare Callback to trigger PDF generation and share via system share sheet.
+ * @param onSave Callback to export PDF directly to storage.
+ * @param onOpenPdf Callback to generate and open the PDF in a viewer.
+ * @param onNavigateMonth Optional callback to switch between months.
+ */
 @Composable
 fun StatementPreviewDialog(
     reportData: BillReportData,
@@ -1859,16 +1942,19 @@ fun StatementPreviewDialog(
             tonalElevation = 6.dp
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val isCompact = maxWidth < 480.dp
-                val horizontalPad = if (isCompact) 6.dp else 12.dp
-                val verticalPad = if (isCompact) 8.dp else 12.dp
+                val isWideScreen = maxWidth >= 520.dp
+                val horizontalPad = if (isWideScreen) 12.dp else 5.dp
+                val verticalPad = if (isWideScreen) 10.dp else 6.dp
 
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = horizontalPad, vertical = verticalPad)
                 ) {
-                    // Header
+                    // Compact Top Bar: Customer Name + Month Switcher + Close
+                    val canGoPrev = onNavigateMonth != null || selectedMonthIndex > 0
+                    val canGoNext = onNavigateMonth != null || selectedMonthIndex < reportData.months.size - 1
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1877,32 +1963,32 @@ fun StatementPreviewDialog(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = reportData.customer.name ?: "Customer",
-                                fontSize = if (isCompact) 18.sp else 22.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = if (reportData.months.size > 1) reportData.title else (currentMonthData?.monthTitle ?: reportData.title),
-                                fontSize = if (isCompact) 12.sp else 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (reportData.months.size > 1) {
+                                Text(
+                                    text = "${selectedMonthIndex + 1} of ${reportData.months.size} (${reportData.title})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        IconButton(onClick = onDismiss) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(34.dp)
+                        ) {
                             Icon(Icons.Filled.Close, contentDescription = "Close")
                         }
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
                     // Month Switcher (Left/Right Month Navigation)
-                    val canGoPrev = onNavigateMonth != null || selectedMonthIndex > 0
-                    val canGoNext = onNavigateMonth != null || selectedMonthIndex < reportData.months.size - 1
-
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1919,47 +2005,34 @@ fun StatementPreviewDialog(
                                 }
                             },
                             enabled = canGoPrev,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(32.dp)
                         ) {
                             Surface(
                                 shape = CircleShape,
                                 color = if (canGoPrev) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(28.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.ArrowBack,
                                         contentDescription = "Previous Month",
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(16.dp),
                                         tint = if (canGoPrev) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
                                     )
                                 }
                             }
                         }
 
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = currentMonthData?.monthTitle ?: reportData.title,
-                                fontSize = if (isCompact) 19.sp else 23.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (reportData.months.size > 1) {
-                                Text(
-                                    text = "${selectedMonthIndex + 1} of ${reportData.months.size} (${reportData.title})",
-                                    fontSize = if (isCompact) 11.5.sp else 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        Text(
+                            text = currentMonthData?.monthTitle ?: reportData.title,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f)
+                        )
 
                         IconButton(
                             onClick = {
@@ -1970,18 +2043,18 @@ fun StatementPreviewDialog(
                                 }
                             },
                             enabled = canGoNext,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(32.dp)
                         ) {
                             Surface(
                                 shape = CircleShape,
                                 color = if (canGoNext) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(28.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.ArrowForward,
                                         contentDescription = "Next Month",
-                                        modifier = Modifier.size(18.dp),
+                                        modifier = Modifier.size(16.dp),
                                         tint = if (canGoNext) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
                                     )
                                 }
@@ -1992,13 +2065,13 @@ fun StatementPreviewDialog(
                     // Month Summary Box (Colorful 2x2 Grid)
                     if (currentMonthData != null) {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             // Row 1: Opening Due & Milk Bill
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 // Opening Due
                                 val hasOpeningDue = currentMonthData.openingBalance > BigDecimal.ZERO
@@ -2009,22 +2082,23 @@ fun StatementPreviewDialog(
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         verticalArrangement = Arrangement.Center
                                     ) {
                                         Text(
                                             text = stringResource(R.string.opening_due_format, "").replace(":", "").replace("₹", "").trim().ifBlank { "Opening Due" },
-                                            fontSize = if (isCompact) 11.5.sp else 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
                                             color = if (isDark) Color(0xFFFB923C) else Color(0xFFC2410C),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            text = "₹${currentMonthData.openingBalance.toPlainString()}",
-                                            fontSize = if (isCompact) 14.5.sp else 16.sp,
-                                            fontWeight = FontWeight.ExtraBold,
+                                            text = "₹${currentMonthData.openingBalance.toCleanString()}",
+                                            fontSize = 14.5.sp,
+                                            lineHeight = 16.5.sp,
+                                            fontWeight = FontWeight.Black,
                                             color = if (hasOpeningDue) (if (isDark) Color(0xFFFDBA74) else Color(0xFFEA580C)) else MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -2040,22 +2114,23 @@ fun StatementPreviewDialog(
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         verticalArrangement = Arrangement.Center
                                     ) {
                                         Text(
                                             text = stringResource(R.string.milk_bill_format, "", "").substringBefore(":").trim().takeIf { it.isNotBlank() } ?: "Milk Bill",
-                                            fontSize = if (isCompact) 11.5.sp else 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
                                             color = if (isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            text = "${currentMonthData.totalMilk.toPlainString()}L (₹${currentMonthData.totalBill.toPlainString()})",
-                                            fontSize = if (isCompact) 13.5.sp else 15.sp,
-                                            fontWeight = FontWeight.ExtraBold,
+                                            text = "${currentMonthData.totalMilk.toCleanString()}L (₹${currentMonthData.totalBill.toCleanString()})",
+                                            fontSize = 14.sp,
+                                            lineHeight = 16.5.sp,
+                                            fontWeight = FontWeight.Black,
                                             color = if (isDark) Color(0xFF93C5FD) else Color(0xFF1E40AF),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -2067,7 +2142,7 @@ fun StatementPreviewDialog(
                             // Row 2: Paid in Month & Final Due + Status Badge
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 // Paid in Month
                                 Surface(
@@ -2077,22 +2152,23 @@ fun StatementPreviewDialog(
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         verticalArrangement = Arrangement.Center
                                     ) {
                                         Text(
                                             text = stringResource(R.string.month_paid_format, "").replace(":", "").replace("₹", "").trim().ifBlank { "Paid in Month" },
-                                            fontSize = if (isCompact) 11.5.sp else 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
                                             color = if (isDark) Color(0xFF34D399) else Color(0xFF047857),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            text = "₹${currentMonthData.paidInMonth.toPlainString()}",
-                                            fontSize = if (isCompact) 14.5.sp else 16.sp,
-                                            fontWeight = FontWeight.ExtraBold,
+                                            text = "₹${currentMonthData.paidInMonth.toCleanString()}",
+                                            fontSize = 14.5.sp,
+                                            lineHeight = 16.5.sp,
+                                            fontWeight = FontWeight.Black,
                                             color = if (isDark) Color(0xFF6EE7B7) else Color(0xFF059669),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -2117,27 +2193,28 @@ fun StatementPreviewDialog(
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         verticalArrangement = Arrangement.Center
                                     ) {
                                         Text(
                                             text = stringResource(R.string.final_due).replace(":", "").trim().ifBlank { "Final Due" },
-                                            fontSize = if (isCompact) 11.5.sp else 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
                                             color = if (hasDue) (if (isDark) Color(0xFFF87171) else Color(0xFFB91C1C)) else (if (isDark) Color(0xFF34D399) else Color(0xFF047857)),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Spacer(modifier = Modifier.height(2.dp))
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
-                                                text = "₹${currentMonthData.finalDue}",
-                                                fontSize = if (isCompact) 14.5.sp else 16.sp,
-                                                fontWeight = FontWeight.ExtraBold,
+                                                text = "₹${currentMonthData.finalDue.toCleanString()}",
+                                                fontSize = 14.5.sp,
+                                                lineHeight = 16.5.sp,
+                                                fontWeight = FontWeight.Black,
                                                 color = if (hasDue) (if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626)) else (if (isDark) Color(0xFF6EE7B7) else Color(0xFF059669)),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
@@ -2150,8 +2227,8 @@ fun StatementPreviewDialog(
                                             ) {
                                                 Text(
                                                     text = if (currentMonthData.isPaid) "PAID" else "PENDING",
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                                    fontSize = if (isCompact) 10.sp else 11.sp,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                                    fontSize = 10.sp,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     color = Color.White,
                                                     maxLines = 1,
@@ -2174,10 +2251,10 @@ fun StatementPreviewDialog(
                                 ) {
                                     Text(
                                         text = "Settlement: -₹$postPaidTotal paid in subsequent month",
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        fontSize = if (isCompact) 11.5.sp else 12.5.sp,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        fontSize = 12.sp,
                                         color = if (isDark) Color(0xFF6EE7B7) else Color(0xFF065F46),
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -2186,7 +2263,7 @@ fun StatementPreviewDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
 
                     // 16 * 16 Table Header (Date, Morning, Evening, Payment on Left & Right)
                     val tableHeaderColor = if (isDark) Color(0xFF1E293B) else MaterialTheme.colorScheme.primary
@@ -2198,17 +2275,17 @@ fun StatementPreviewDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 2.dp, vertical = 7.dp),
+                                .padding(horizontal = 1.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            DayHalfHeader(isCompact = isCompact, isDark = isDark, modifier = Modifier.weight(1f))
+                            DayHalfHeader(isWide = isWideScreen, isDark = isDark, modifier = Modifier.weight(1f))
                             Box(
                                 modifier = Modifier
                                     .width(1.5.dp)
-                                    .height(18.dp)
-                                    .background(Color.White.copy(alpha = 0.35f))
+                                    .height(16.dp)
+                                    .background(Color.White.copy(alpha = 0.45f))
                             )
-                            DayHalfHeader(isCompact = isCompact, isDark = isDark, modifier = Modifier.weight(1f))
+                            DayHalfHeader(isWide = isWideScreen, isDark = isDark, modifier = Modifier.weight(1f))
                         }
                     }
 
@@ -2237,7 +2314,7 @@ fun StatementPreviewDialog(
                             val rowBg = if (i % 2 == 0) {
                                 MaterialTheme.colorScheme.surface
                             } else {
-                                if (isDark) Color(0xFF1E293B).copy(alpha = 0.45f) else Color(0xFFF8FAFC)
+                                if (isDark) Color(0xFF1E293B).copy(alpha = 0.55f) else Color(0xFFF1F5F9)
                             }
 
                             Surface(
@@ -2248,57 +2325,55 @@ fun StatementPreviewDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(IntrinsicSize.Min)
-                                        .padding(horizontal = 2.dp),
+                                        .padding(horizontal = 1.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     DayHalfRow(
                                         dayNum = leftDay,
                                         dayItem = leftItem,
-                                        isCompact = isCompact,
                                         isDark = isDark,
                                         modifier = Modifier.weight(1f)
                                     )
                                     Box(
                                         modifier = Modifier
-                                            .width(1.dp)
+                                            .width(1.5.dp)
                                             .fillMaxHeight()
-                                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                                     )
                                     DayHalfRow(
                                         dayNum = if (rightDay <= daysInMonth) rightDay else null,
                                         dayItem = rightItem,
-                                        isCompact = isCompact,
                                         isDark = isDark,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
                             }
                             HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                                thickness = 0.6.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                             )
                         }
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 3.dp))
 
                     // Bottom Action Buttons: PDF View, Share, Save
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp),
+                            .padding(top = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
                             onClick = onOpenPdf,
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
                                 text = stringResource(R.string.pdf_view),
-                                fontSize = if (isCompact) 12.5.sp else 14.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 softWrap = false,
@@ -2309,7 +2384,7 @@ fun StatementPreviewDialog(
                         FilledTonalButton(
                             onClick = onShare,
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Icon(
@@ -2320,7 +2395,7 @@ fun StatementPreviewDialog(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = stringResource(R.string.share),
-                                fontSize = if (isCompact) 12.5.sp else 14.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 softWrap = false,
@@ -2331,7 +2406,7 @@ fun StatementPreviewDialog(
                         Button(
                             onClick = onSave,
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Icon(
@@ -2342,7 +2417,7 @@ fun StatementPreviewDialog(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = stringResource(R.string.save),
-                                fontSize = if (isCompact) 12.5.sp else 14.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 softWrap = false,
@@ -2356,16 +2431,23 @@ fun StatementPreviewDialog(
     }
 }
 
+/**
+ * Header row for a half-month block (days 1-15 or 16-end) in the statement ledger table.
+ *
+ * @param isCompact Whether rendering in compact layout mode.
+ * @param isDark Whether rendering in dark mode.
+ * @param modifier Optional layout modifier.
+ */
 @Composable
-private fun DayHalfHeader(isCompact: Boolean, isDark: Boolean, modifier: Modifier = Modifier) {
+private fun DayHalfHeader(isWide: Boolean, isDark: Boolean, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier.padding(horizontal = 1.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = if (isCompact) "Dt" else stringResource(R.string.date),
-            modifier = Modifier.weight(0.7f),
-            fontSize = if (isCompact) 11.5.sp else 13.sp,
+            text = if (isWide) stringResource(R.string.date) else "Dt",
+            modifier = Modifier.weight(0.58f),
+            fontSize = 12.sp,
             fontWeight = FontWeight.ExtraBold,
             color = Color(0xFFF1F5F9),
             textAlign = TextAlign.Center,
@@ -2373,9 +2455,9 @@ private fun DayHalfHeader(isCompact: Boolean, isDark: Boolean, modifier: Modifie
             softWrap = false
         )
         Text(
-            text = if (isCompact) "Morn" else stringResource(R.string.morning),
-            modifier = Modifier.weight(1.15f),
-            fontSize = if (isCompact) 11.5.sp else 13.sp,
+            text = if (isWide) stringResource(R.string.morning) else "Morn",
+            modifier = Modifier.weight(1.22f),
+            fontSize = 12.sp,
             fontWeight = FontWeight.ExtraBold,
             color = if (isDark) Color(0xFFFDE047) else Color(0xFFFEF08A),
             textAlign = TextAlign.Center,
@@ -2383,9 +2465,9 @@ private fun DayHalfHeader(isCompact: Boolean, isDark: Boolean, modifier: Modifie
             softWrap = false
         )
         Text(
-            text = if (isCompact) "Eve" else stringResource(R.string.evening),
-            modifier = Modifier.weight(1.15f),
-            fontSize = if (isCompact) 11.5.sp else 13.sp,
+            text = if (isWide) stringResource(R.string.evening) else "Eve",
+            modifier = Modifier.weight(1.22f),
+            fontSize = 12.sp,
             fontWeight = FontWeight.ExtraBold,
             color = if (isDark) Color(0xFFE9D5FF) else Color(0xFFF5D0FE),
             textAlign = TextAlign.Center,
@@ -2393,9 +2475,9 @@ private fun DayHalfHeader(isCompact: Boolean, isDark: Boolean, modifier: Modifie
             softWrap = false
         )
         Text(
-            text = if (isCompact) "Pay" else stringResource(R.string.payment),
-            modifier = Modifier.weight(1.15f),
-            fontSize = if (isCompact) 11.5.sp else 13.sp,
+            text = if (isWide) stringResource(R.string.payment) else "Pay",
+            modifier = Modifier.weight(1.13f),
+            fontSize = 12.sp,
             fontWeight = FontWeight.ExtraBold,
             color = if (isDark) Color(0xFF86EFAC) else Color(0xFFA7F3D0),
             textAlign = TextAlign.Center,
@@ -2405,34 +2487,42 @@ private fun DayHalfHeader(isCompact: Boolean, isDark: Boolean, modifier: Modifie
     }
 }
 
+/**
+ * Individual daily line-item row within the statement ledger table.
+ *
+ * @param dayNum Day index number of the month (1-31), or null for padding.
+ * @param dayItem Itemized metrics for the day (morning, evening, payment).
+ * @param isDark Whether rendering in dark mode.
+ * @param modifier Optional layout modifier.
+ */
 @Composable
 private fun DayHalfRow(
     dayNum: Int?,
     dayItem: DayStatementItem?,
-    isCompact: Boolean,
     isDark: Boolean,
     modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = modifier.padding(vertical = 2.5.dp, horizontal = 1.dp),
+        modifier = modifier.padding(vertical = 2.dp, horizontal = 1.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = Modifier.weight(0.7f),
+            modifier = Modifier.weight(0.58f),
             contentAlignment = Alignment.Center
         ) {
             if (dayNum != null) {
                 Surface(
                     shape = RoundedCornerShape(4.dp),
-                    color = if (isDark) Color(0xFF334155).copy(alpha = 0.6f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    color = if (isDark) Color(0xFF334155).copy(alpha = 0.75f) else Color(0xFFE2E8F0),
                     modifier = Modifier.padding(vertical = 1.dp)
                 ) {
                     Text(
                         text = String.format(Locale.US, "%02d", dayNum),
-                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-                        fontSize = if (isCompact) 11.sp else 12.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isDark) Color(0xFFF1F5F9) else Color(0xFF1E293B),
+                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.5.dp),
+                        fontSize = 12.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A),
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         softWrap = false
@@ -2441,28 +2531,29 @@ private fun DayHalfRow(
             } else {
                 Text(
                     text = "-",
-                    fontSize = if (isCompact) 11.sp else 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
                     textAlign = TextAlign.Center
                 )
             }
         }
         Box(
-            modifier = Modifier.weight(1.15f),
+            modifier = Modifier.weight(1.22f),
             contentAlignment = Alignment.Center
         ) {
             if (dayItem != null && (dayItem.mornQty > BigDecimal.ZERO || dayItem.mornAmt > BigDecimal.ZERO)) {
-                val q = dayItem.mornQty.stripTrailingZeros().toPlainString()
-                val a = dayItem.mornAmt.setScale(0, RoundingMode.HALF_UP).toPlainString()
+                val q = dayItem.mornQty.toCleanString()
+                val a = dayItem.mornAmt.toCleanString()
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
                         text = "${q}L",
-                        fontSize = if (isCompact) 11.sp else 12.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 12.5.sp,
+                        lineHeight = 13.5.sp,
+                        fontWeight = FontWeight.Black,
                         color = if (isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8),
                         textAlign = TextAlign.Center,
                         maxLines = 1,
@@ -2470,9 +2561,10 @@ private fun DayHalfRow(
                     )
                     Text(
                         text = "₹$a",
-                        fontSize = if (isCompact) 10.sp else 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569),
+                        fontSize = 11.5.sp,
+                        lineHeight = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isDark) Color(0xFFE2E8F0) else Color(0xFF0F172A),
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         softWrap = false
@@ -2481,38 +2573,40 @@ private fun DayHalfRow(
             } else {
                 Text(
                     text = "-",
-                    fontSize = if (isCompact) 12.sp else 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
                     textAlign = TextAlign.Center
                 )
             }
         }
         Box(
-            modifier = Modifier.weight(1.15f),
+            modifier = Modifier.weight(1.22f),
             contentAlignment = Alignment.Center
         ) {
             if (dayItem != null && (dayItem.eveQty > BigDecimal.ZERO || dayItem.eveAmt > BigDecimal.ZERO)) {
-                val q = dayItem.eveQty.stripTrailingZeros().toPlainString()
-                val a = dayItem.eveAmt.setScale(0, RoundingMode.HALF_UP).toPlainString()
+                val q = dayItem.eveQty.toCleanString()
+                val a = dayItem.eveAmt.toCleanString()
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
                         text = "${q}L",
-                        fontSize = if (isCompact) 11.sp else 12.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isDark) Color(0xFFC084FC) else Color(0xFF7C3AED),
+                        fontSize = 12.5.sp,
+                        lineHeight = 13.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (isDark) Color(0xFFC084FC) else Color(0xFF6D28D9),
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         softWrap = false
                     )
                     Text(
                         text = "₹$a",
-                        fontSize = if (isCompact) 10.sp else 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569),
+                        fontSize = 11.5.sp,
+                        lineHeight = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isDark) Color(0xFFE2E8F0) else Color(0xFF0F172A),
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         softWrap = false
@@ -2521,31 +2615,32 @@ private fun DayHalfRow(
             } else {
                 Text(
                     text = "-",
-                    fontSize = if (isCompact) 12.sp else 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
                     textAlign = TextAlign.Center
                 )
             }
         }
         Box(
-            modifier = Modifier.weight(1.15f),
+            modifier = Modifier.weight(1.13f),
             contentAlignment = Alignment.Center
         ) {
             if (dayItem != null && dayItem.paymentAmt > BigDecimal.ZERO) {
-                val p = dayItem.paymentAmt.setScale(0, RoundingMode.HALF_UP).toPlainString()
+                val p = dayItem.paymentAmt.toCleanString()
                 Surface(
                     shape = RoundedCornerShape(4.dp),
-                    color = if (isDark) Color(0xFF064E3B).copy(alpha = 0.6f) else Color(0xFFECFDF5),
-                    border = BorderStroke(0.5.dp, if (isDark) Color(0xFF059669).copy(alpha = 0.6f) else Color(0xFFA7F3D0)),
-                    modifier = Modifier.padding(horizontal = 1.dp, vertical = 2.dp)
+                    color = if (isDark) Color(0xFF064E3B).copy(alpha = 0.7f) else Color(0xFFDCFCE7),
+                    border = BorderStroke(0.7.dp, if (isDark) Color(0xFF10B981).copy(alpha = 0.7f) else Color(0xFF4ADE80)),
+                    modifier = Modifier.padding(horizontal = 1.dp, vertical = 1.dp)
                 ) {
                     Text(
                         text = "₹$p",
-                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
-                        fontSize = if (isCompact) 10.5.sp else 12.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isDark) Color(0xFF34D399) else Color(0xFF047857),
+                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.5.dp),
+                        fontSize = 11.5.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (isDark) Color(0xFF6EE7B7) else Color(0xFF065F46),
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         softWrap = false
@@ -2554,9 +2649,9 @@ private fun DayHalfRow(
             } else {
                 Text(
                     text = "-",
-                    fontSize = if (isCompact) 12.sp else 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
                     textAlign = TextAlign.Center
                 )
             }

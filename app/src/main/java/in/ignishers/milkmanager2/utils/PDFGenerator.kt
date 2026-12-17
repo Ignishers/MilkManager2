@@ -20,6 +20,19 @@ import java.io.IOException
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
+/**
+ * PDF generator responsible for producing detailed monthly customer milk bills and account statements.
+ *
+ * Renders a calendar-matrix layout of daily morning/evening milk quantities, rates, customer details,
+ * opening balance, payments collected, net dues, and branding watermarks.
+ *
+ * @param context Android context for string resources and file operations.
+ * @param customer The [Customer] for whom the invoice/statement is generated.
+ * @param transactions All sales transactions associated with the billing cycle.
+ * @param payments Payments received from the customer during the billing cycle.
+ * @param initialOpeningBalance Balance brought forward from previous billing cycles.
+ * @param postMonthPayments Payments recorded after the billing month closed.
+ */
 class PDFGenerator(
     private val context: Context?,
     private val customer: Customer,
@@ -28,108 +41,133 @@ class PDFGenerator(
     private val initialOpeningBalance: Double = 0.0,
     private val postMonthPayments: List<Payment> = emptyList()
 ) {
-    // Colors
+
+    // Colors (High-contrast palette for crisp mobile readability without zooming)
     private val colorPrimary = Color.parseColor("#0288D1")
-    private val colorPrimaryDark = Color.parseColor("#01579B")
-    private val colorBgAlt = Color.parseColor("#F5F9FC")
-    private val colorTextDark = Color.parseColor("#212121")
-    private val colorTextLight = Color.parseColor("#757575")
-    private val colorBorder = Color.parseColor("#BDBDBD")
+    private val colorPrimaryDark = Color.parseColor("#014F86")
+    private val colorBgAlt = Color.parseColor("#F1F5F9")
+    private val colorTextDark = Color.parseColor("#0F172A")
+    private val colorTextLight = Color.parseColor("#475569")
+    private val colorBorder = Color.parseColor("#94A3B8")
     private val colorWhite = Color.WHITE
-    private val colorGreen = Color.parseColor("#10B981")
-    private val colorRed = Color.parseColor("#EF4444")
-    private val colorExtra = Color.parseColor("#C2410C")
-    private val colorRegBadge = Color.parseColor("#0288D1")
-    private val colorExtraBadge = Color.parseColor("#EA580C")
+    private val colorGreen = Color.parseColor("#047857")
+    private val colorRed = Color.parseColor("#DC2626")
+    private val colorExtra = Color.parseColor("#DC2626")
 
-    private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 5.2f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textAlign = Paint.Align.CENTER
-    }
+    private val typefaceBold = Typeface.create(Typeface.SANS_SERIF, 700, false)
+    private val typefaceExtraBold = Typeface.create(Typeface.SANS_SERIF, 800, false)
+    private val typefaceBlack = Typeface.create(Typeface.SANS_SERIF, 900, false)
 
     private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorPrimaryDark
-        textSize = 17f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textSize = 16.5f
+        typeface = typefaceBlack
         textAlign = Paint.Align.CENTER
     }
 
     private val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorWhite
-        textSize = 8f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textSize = 9.2f
+        typeface = typefaceExtraBold
     }
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorTextDark
-        textSize = 7.5f
+        textSize = 9.2f
+        typeface = typefaceBold
     }
 
     private val boldTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorTextDark
-        textSize = 7.5f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textSize = 10.2f
+        typeface = typefaceExtraBold
     }
 
     private val amountPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorPrimaryDark
-        textSize = 7.5f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textSize = 9.8f
+        typeface = typefaceExtraBold
     }
 
     private val smallTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorTextLight
-        textSize = 7f
+        textSize = 8.5f
+        typeface = typefaceBold
     }
 
     private val regSmallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = colorPrimaryDark
-        textSize = 6.8f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        color = colorTextDark
+        textSize = 9.2f
+        typeface = typefaceExtraBold
+        textAlign = Paint.Align.CENTER
     }
 
     private val extraSmallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorExtra
-        textSize = 6.8f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textSize = 9.2f
+        typeface = typefaceExtraBold
+        textAlign = Paint.Align.CENTER
     }
 
-    private val extraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val centerRegPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorTextDark
+        textSize = 10.5f
+        typeface = typefaceExtraBold
+        textAlign = Paint.Align.CENTER
+    }
+
+    private val centerExtraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorExtra
-        textSize = 7.5f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textSize = 10.5f
+        typeface = typefaceExtraBold
+        textAlign = Paint.Align.CENTER
+    }
+
+    private val centerAmtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorPrimaryDark
+        textSize = 9.8f
+        typeface = typefaceExtraBold
+        textAlign = Paint.Align.CENTER
+    }
+
+    private val centerExtraAmtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorExtra
+        textSize = 9.8f
+        typeface = typefaceExtraBold
+        textAlign = Paint.Align.CENTER
     }
 
     private val centerSmallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorTextLight
-        textSize = 8f
+        textSize = 9.5f
+        typeface = typefaceBold
         textAlign = Paint.Align.CENTER
     }
 
     private val centerDatePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorTextDark
-        textSize = 8f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textSize = 10.5f
+        typeface = typefaceBlack
         textAlign = Paint.Align.CENTER
     }
 
     private val centerPayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorGreen
-        textSize = 7.8f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textSize = 10f
+        typeface = typefaceExtraBold
         textAlign = Paint.Align.CENTER
     }
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorBorder
         style = Paint.Style.STROKE
-        strokeWidth = 0.8f
+        strokeWidth = 0.9f
+    }
+
+    private val centerDividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorPrimaryDark
+        style = Paint.Style.STROKE
+        strokeWidth = 1.4f
     }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -138,6 +176,9 @@ class PDFGenerator(
 
     private val monthHeaderFormatter = DateTimeFormatter.ofPattern("MMMM yyyy")
 
+    /**
+     * Session-level milk quantities and amounts separated into regular quota vs extra orders.
+     */
     class SessionData {
         var regQ = 0.0
         var regA = 0.0
@@ -150,12 +191,21 @@ class PDFGenerator(
         val hasBoth: Boolean get() = (regQ > 0 || regA > 0) && (extraQ > 0 || extraA > 0)
     }
 
+    /**
+     * Day-level aggregation encapsulating morning, evening, and payment data.
+     */
     class DayData {
         val morn = SessionData()
         val eve = SessionData()
         var payA = 0.0
     }
 
+    /**
+     * Generates a multi-page PDF document representing the customer statement.
+     *
+     * @param fileName Desired output PDF filename.
+     * @return Saved [File] pointing to the generated PDF, or null on failure.
+     */
     fun generate(fileName: String): File? {
         val document = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
@@ -284,23 +334,24 @@ class PDFGenerator(
         drawWatermark(canvas)
 
         // --- HEADER ---
-        var y = 35f
-
         // App/Shop Title inside a rounded box
         fillPaint.color = colorBgAlt
-        canvas.drawRoundRect(MARGIN, 14f, PAGE_WIDTH - MARGIN, 48f, 6f, 6f, fillPaint)
-        canvas.drawRoundRect(MARGIN, 14f, PAGE_WIDTH - MARGIN, 48f, 6f, 6f, borderPaint)
-        canvas.drawText("MILK BILL STATEMENT", PAGE_WIDTH / 2f, 36f, titlePaint)
+        canvas.drawRoundRect(MARGIN, 10f, PAGE_WIDTH - MARGIN, 40f, 6f, 6f, fillPaint)
+        canvas.drawRoundRect(MARGIN, 10f, PAGE_WIDTH - MARGIN, 40f, 6f, 6f, borderPaint)
+        canvas.drawText("MILK BILL STATEMENT", PAGE_WIDTH / 2f, 30.5f, titlePaint)
 
-        y = 66f
+        val infoLabelPaint = Paint(boldTextPaint).apply { textSize = 9.5f }
+        val infoValuePaint = Paint(textPaint).apply { textSize = 9.2f }
+
+        var y = 53f
         // Customer Info (Left)
         val rawCustName = customer.name ?: "N/A"
-        val custName = if (rawCustName.length > 22) rawCustName.take(20) + "..." else rawCustName
-        canvas.drawText("Customer: $custName", MARGIN + 4f, y, boldTextPaint)
-        canvas.drawText("Mobile: ${customer.mobile?.takeIf { it.isNotBlank() } ?: "-"}", MARGIN + 4f, y + 13f, textPaint)
+        val custName = if (rawCustName.length > 24) rawCustName.take(22) + "..." else rawCustName
+        canvas.drawText("Customer: $custName", MARGIN + 4f, y, infoLabelPaint)
+        canvas.drawText("Mobile: ${customer.mobile?.takeIf { it.isNotBlank() } ?: "-"}", MARGIN + 4f, y + 14f, infoValuePaint)
         val rawAddr = customer.address?.takeIf { it.isNotBlank() } ?: "-"
-        val addr = if (rawAddr.length > 24) rawAddr.take(22) + "..." else rawAddr
-        canvas.drawText("Address: $addr", MARGIN + 4f, y + 26f, textPaint)
+        val addr = if (rawAddr.length > 26) rawAddr.take(24) + "..." else rawAddr
+        canvas.drawText("Address: $addr", MARGIN + 4f, y + 28f, infoValuePaint)
 
         // Month Info (Right)
         val monthDate = try { LocalDate.parse("$monthKey-01") } catch (_: Exception) { LocalDate.now() }
@@ -308,26 +359,27 @@ class PDFGenerator(
 
         val rightAlign = Paint(boldTextPaint).apply {
             textAlign = Paint.Align.RIGHT
-            textSize = 10f
+            textSize = 10.8f
             color = colorPrimaryDark
         }
-        canvas.drawText("Month: $monthTitle", PAGE_WIDTH - MARGIN - 4f, y + 13f, rightAlign)
+        canvas.drawText("Month: $monthTitle", PAGE_WIDTH - MARGIN - 4f, y + 14f, rightAlign)
 
         val totalDueRight = Paint(amountPaint).apply {
             textAlign = Paint.Align.RIGHT
-            textSize = 9.5f
+            textSize = 10.5f
+            typeface = typefaceExtraBold
             color = if ((customer.currentDue ?: java.math.BigDecimal.ZERO) > java.math.BigDecimal.ZERO) colorRed else colorGreen
         }
-        canvas.drawText("Current Due: ₹${customer.currentDue ?: 0}", PAGE_WIDTH - MARGIN - 4f, y + 26f, totalDueRight)
+        canvas.drawText("Current Due: ₹${formatAmt(customer.currentDue?.toDouble() ?: 0.0)}", PAGE_WIDTH - MARGIN - 4f, y + 28f, totalDueRight)
 
         // --- TABLE ---
-        y = 108f
+        y = 90f
         val tableTop = y
-        val rowHeight = 25f
-        val headerHeight = 18f
+        val rowHeight = 28.5f
+        val headerHeight = 20f
 
-        // 4 Columns per side: Date (24), Morning (60), Evening (60), Payment (48) = 192f
-        val colWidths = floatArrayOf(24f, 60f, 60f, 48f)
+        // 4 Columns per side: Date (24), Morning (64), Evening (64), Payment (46) = 198f
+        val colWidths = floatArrayOf(24f, 64f, 64f, 46f)
         val halfWidth = (PAGE_WIDTH - 2 * MARGIN) / 2f
 
         // Draw Header Bg
@@ -335,7 +387,7 @@ class PDFGenerator(
         canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + headerHeight, fillPaint)
 
         // Draw Header Text
-        val headerY = y + 12.5f
+        val headerY = y + 13.5f
         drawRowHeaders(canvas, headerY, MARGIN, colWidths)
         drawRowHeaders(canvas, headerY, MARGIN + halfWidth, colWidths)
 
@@ -406,14 +458,14 @@ class PDFGenerator(
         // Outer border & Center split divider
         canvas.drawRect(MARGIN, tableTop, PAGE_WIDTH - MARGIN, tableBottom, borderPaint)
         val midX = MARGIN + halfWidth
-        canvas.drawLine(midX, tableTop, midX, tableBottom, borderPaint)
+        canvas.drawLine(midX, tableTop, midX, tableBottom, centerDividerPaint)
 
         // Draw column vertical dividers
         drawColumnDividers(canvas, tableTop, tableBottom, MARGIN, colWidths)
         drawColumnDividers(canvas, tableTop, tableBottom, midX, colWidths)
 
         // --- SUMMARY SECTION ---
-        y = tableBottom + 12f
+        y = tableBottom + 8f
 
         var totalMilk = 0.0
         var totalBill = 0.0
@@ -430,7 +482,7 @@ class PDFGenerator(
         val finalDue = monthBalance - postMonthTotal
 
         val sumBoxTop = y
-        val sumBoxHeight = if (postMonthTotal > 0) 116f else 100f
+        val sumBoxHeight = if (postMonthTotal > 0) 124f else 108f
         fillPaint.color = colorBgAlt
         canvas.drawRoundRect(MARGIN, sumBoxTop, PAGE_WIDTH - MARGIN, sumBoxTop + sumBoxHeight, 6f, 6f, fillPaint)
         canvas.drawRoundRect(MARGIN, sumBoxTop, PAGE_WIDTH - MARGIN, sumBoxTop + sumBoxHeight, 6f, 6f, borderPaint)
@@ -440,46 +492,52 @@ class PDFGenerator(
         canvas.drawRoundRect(MARGIN, sumBoxTop, PAGE_WIDTH - MARGIN, sumBoxTop + 20f, 6f, 6f, fillPaint)
         canvas.drawRect(MARGIN, sumBoxTop + 12f, PAGE_WIDTH - MARGIN, sumBoxTop + 20f, fillPaint)
 
-        val summaryTitlePaint = Paint(headerPaint).apply { textSize = 8.5f; textAlign = Paint.Align.CENTER }
+        val summaryTitlePaint = Paint(headerPaint).apply { textSize = 9.5f; textAlign = Paint.Align.CENTER }
         canvas.drawText("MONTHLY SUMMARY & SETTLEMENT", PAGE_WIDTH / 2f, sumBoxTop + 13.5f, summaryTitlePaint)
 
-        y = sumBoxTop + 34f
+        val sumLabelPaint = Paint(boldTextPaint).apply { textSize = 9.5f }
+        val sumValPaint = Paint(textPaint).apply { textSize = 9.5f; typeface = typefaceExtraBold }
+        val sumAmtPaint = Paint(amountPaint).apply { textSize = 9.5f; typeface = typefaceExtraBold }
+
+        y = sumBoxTop + 36f
         val col1X = MARGIN + 8f
         val col2X = midX + 8f
 
-        canvas.drawText("Previous Due:", col1X, y, boldTextPaint)
-        canvas.drawText(String.format(java.util.Locale.US, "₹ %.2f", startBal), col1X + 70f, y, textPaint)
+        canvas.drawText("Previous Due:", col1X, y, sumLabelPaint)
+        canvas.drawText(String.format(java.util.Locale.US, "₹ %.2f", startBal), col1X + 80f, y, sumValPaint)
 
-        canvas.drawText("Total Milk:", col2X, y, boldTextPaint)
-        canvas.drawText(formatMilk(totalMilk), col2X + 65f, y, textPaint)
+        canvas.drawText("Total Milk:", col2X, y, sumLabelPaint)
+        canvas.drawText(formatMilk(totalMilk), col2X + 70f, y, sumValPaint)
 
-        y += 16f
-        canvas.drawText("This Month Bill:", col1X, y, boldTextPaint)
-        canvas.drawText(String.format(java.util.Locale.US, "+ ₹ %.2f", totalBill), col1X + 70f, y, amountPaint)
+        y += 17f
+        canvas.drawText("This Month Bill:", col1X, y, sumLabelPaint)
+        canvas.drawText(String.format(java.util.Locale.US, "+ ₹ %.2f", totalBill), col1X + 80f, y, sumAmtPaint)
 
-        canvas.drawText("Paid in Month:", col2X, y, boldTextPaint)
-        canvas.drawText(String.format(java.util.Locale.US, "- ₹ %.2f", totalPayInMonth), col2X + 65f, y, textPaint)
+        canvas.drawText("Paid in Month:", col2X, y, sumLabelPaint)
+        val paidInMonthPaint = Paint(sumValPaint).apply { color = colorGreen }
+        canvas.drawText(String.format(java.util.Locale.US, "- ₹ %.2f", totalPayInMonth), col2X + 70f, y, paidInMonthPaint)
 
         if (postMonthTotal > 0) {
-            y += 16f
+            y += 17f
             val lastPay = postMonthPayments.lastOrNull()
             val payDateStr = lastPay?.date ?: "Next Month"
-            canvas.drawText("Next Month Pay:", col1X, y, boldTextPaint)
-            val postPayPaint = Paint(amountPaint).apply { color = colorGreen }
-            canvas.drawText(String.format(java.util.Locale.US, "- ₹ %.2f (%s)", postMonthTotal, payDateStr), col1X + 80f, y, postPayPaint)
+            canvas.drawText("Next Month Pay:", col1X, y, sumLabelPaint)
+            val postPayPaint = Paint(sumAmtPaint).apply { color = colorGreen }
+            canvas.drawText(String.format(java.util.Locale.US, "- ₹ %.2f (%s)", postMonthTotal, payDateStr), col1X + 88f, y, postPayPaint)
         }
 
-        y += 20f
-        canvas.drawLine(MARGIN + 6f, y - 6f, PAGE_WIDTH - MARGIN - 6f, y - 6f, borderPaint)
+        y += 22f
+        canvas.drawLine(MARGIN + 6f, y - 7f, PAGE_WIDTH - MARGIN - 6f, y - 7f, borderPaint)
 
-        val finalPaint = Paint(boldTextPaint).apply { textSize = 10f; color = colorPrimaryDark }
-        canvas.drawText("FINAL DUE:", col1X, y + 4f, finalPaint)
+        val finalPaint = Paint(boldTextPaint).apply { textSize = 11.5f; typeface = typefaceBlack; color = colorPrimaryDark }
+        canvas.drawText("FINAL DUE:", col1X, y + 5f, finalPaint)
 
         val finalAmtPaint = Paint(amountPaint).apply {
-            textSize = 12f
+            textSize = 13.5f
+            typeface = typefaceBlack
             color = if (finalDue > 0) colorRed else colorGreen
         }
-        canvas.drawText(String.format(java.util.Locale.US, "₹ %.2f", finalDue), col1X + 60f, y + 4f, finalAmtPaint)
+        canvas.drawText(String.format(java.util.Locale.US, "₹ %.2f", finalDue), col1X + 72f, y + 5f, finalAmtPaint)
 
         // Status Stamp: [ PAID ] or [ PENDING ]
         val stampText = if (finalDue <= 0.0) "PAID" else "PENDING"
@@ -487,26 +545,28 @@ class PDFGenerator(
 
         val stampBoxPaint = Paint(borderPaint).apply {
             color = stampColor
-            strokeWidth = 1.2f
+            strokeWidth = 1.5f
         }
         val stampTextPaint = Paint(boldTextPaint).apply {
             color = stampColor
-            textSize = 9.5f
+            textSize = 10.5f
+            typeface = typefaceBlack
             textAlign = Paint.Align.CENTER
         }
         val stampRight = PAGE_WIDTH - MARGIN - 8f
-        val stampLeft = stampRight - 62f
+        val stampLeft = stampRight - 66f
         val stampTop = y - 8f
-        canvas.drawRoundRect(stampLeft, stampTop, stampRight, stampTop + 16f, 3f, 3f, stampBoxPaint)
-        canvas.drawText(stampText, (stampLeft + stampRight) / 2f, stampTop + 11.5f, stampTextPaint)
+        canvas.drawRoundRect(stampLeft, stampTop, stampRight, stampTop + 18f, 3f, 3f, stampBoxPaint)
+        canvas.drawText(stampText, (stampLeft + stampRight) / 2f, stampTop + 12.8f, stampTextPaint)
 
         // Watermark Footer
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = colorTextLight
-            textSize = 8f
+            textSize = 8.5f
+            typeface = typefaceBold
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("Generated by MilkManager • Powered by Ignishers (ignishers.in)", PAGE_WIDTH / 2f, PAGE_HEIGHT - 12f, footerPaint)
+        canvas.drawText("Generated by MilkManager • Powered by Ignishers (ignishers.in)", PAGE_WIDTH / 2f, PAGE_HEIGHT - 9f, footerPaint)
     }
 
     private fun drawRowHeaders(canvas: Canvas, y: Float, startX: Float, colWidths: FloatArray) {
@@ -535,7 +595,7 @@ class PDFGenerator(
 
         // 1. Date (e.g. 01, 02)
         val dateDay = String.format(java.util.Locale.US, "%02d", day)
-        canvas.drawText(dateDay, curX + colWidths[0] / 2f, rowY + 15.5f, centerDatePaint)
+        canvas.drawText(dateDay, curX + colWidths[0] / 2f, rowY + 17.5f, centerDatePaint)
         curX += colWidths[0]
 
         // 2. Morning Milk
@@ -548,95 +608,115 @@ class PDFGenerator(
 
         // 4. Payment
         if (d.payA > 0) {
-            canvas.drawText("₹${formatAmt(d.payA)}", curX + colWidths[3] / 2f, rowY + 15.5f, centerPayPaint)
+            drawFittedText(
+                canvas = canvas,
+                text = "₹${formatAmt(d.payA)}",
+                x = curX + colWidths[3] / 2f,
+                y = rowY + 17.5f,
+                maxWidth = colWidths[3] - 3f,
+                basePaint = centerPayPaint
+            )
         } else {
-            canvas.drawText("-", curX + colWidths[3] / 2f, rowY + 15.5f, centerSmallPaint)
+            canvas.drawText("-", curX + colWidths[3] / 2f, rowY + 17.5f, centerSmallPaint)
         }
     }
 
     private fun drawSessionCell(canvas: Canvas, s: SessionData, rowY: Float, curX: Float, colWidth: Float) {
+        val centerX = curX + colWidth / 2f
         if (!s.hasEntries) {
-            canvas.drawText("-", curX + colWidth / 2f, rowY + 15.5f, centerSmallPaint)
+            canvas.drawText("-", centerX, rowY + 17.5f, centerSmallPaint)
             return
         }
 
-        val badgeCx = curX + 6.5f
-        val textStartX = curX + 13f
+        val maxTextWidth = colWidth - 4f
 
         if (s.hasBoth) {
-            // Both Regular and Extra entries exist - draw colored circle badge R and E first!
-            val line1CenterY = rowY + 8f
-            drawTypeBadge(canvas, "R", badgeCx, line1CenterY, 4f)
-            val rText = "${formatQty(s.regQ)} (₹${formatAmt(s.regA)})"
-            canvas.drawText(rText, textStartX, rowY + 10.5f, regSmallPaint)
+            // Line 1: Regular (black), Line 2: Extra (red)
+            val rText = "${formatQty(s.regQ)} ₹${formatAmt(s.regA)}"
+            drawFittedText(canvas, rText, centerX, rowY + 11.8f, maxTextWidth, regSmallPaint)
 
-            val line2CenterY = rowY + 18f
-            drawTypeBadge(canvas, "E", badgeCx, line2CenterY, 4f)
-            val eText = "${formatQty(s.extraQ)} (₹${formatAmt(s.extraA)})"
-            canvas.drawText(eText, textStartX, rowY + 20.5f, extraSmallPaint)
+            val eText = "${formatQty(s.extraQ)} ₹${formatAmt(s.extraA)}"
+            drawFittedText(canvas, eText, centerX, rowY + 23.8f, maxTextWidth, extraSmallPaint)
         } else if (s.regQ > 0 || s.regA > 0) {
-            // Only Regular entry exists - Badge 'R' first
-            val line1CenterY = rowY + 8f
-            drawTypeBadge(canvas, "R", badgeCx, line1CenterY, 4f)
-            canvas.drawText(formatQty(s.regQ), textStartX, rowY + 10.5f, boldTextPaint)
-            canvas.drawText("₹${formatAmt(s.regA)}", textStartX, rowY + 20.5f, amountPaint)
+            // Regular entry (black qty + dark blue amount)
+            drawFittedText(canvas, formatQty(s.regQ), centerX, rowY + 12.2f, maxTextWidth, centerRegPaint)
+            drawFittedText(canvas, "₹${formatAmt(s.regA)}", centerX, rowY + 24f, maxTextWidth, centerAmtPaint)
         } else {
-            // Only Extra entry exists - Badge 'E' first
-            val line1CenterY = rowY + 8f
-            drawTypeBadge(canvas, "E", badgeCx, line1CenterY, 4f)
-            canvas.drawText(formatQty(s.extraQ), textStartX, rowY + 10.5f, extraPaint)
-            canvas.drawText("₹${formatAmt(s.extraA)}", textStartX, rowY + 20.5f, amountPaint)
+            // Extra entry (red)
+            drawFittedText(canvas, formatQty(s.extraQ), centerX, rowY + 12.2f, maxTextWidth, centerExtraPaint)
+            drawFittedText(canvas, "₹${formatAmt(s.extraA)}", centerX, rowY + 24f, maxTextWidth, centerExtraAmtPaint)
         }
     }
 
-    private fun drawTypeBadge(canvas: Canvas, type: String, cx: Float, cy: Float, radius: Float = 4f) {
-        val isExtra = type.equals("E", ignoreCase = true)
-        badgeBgPaint.color = if (isExtra) colorExtraBadge else colorRegBadge
-        canvas.drawCircle(cx, cy, radius, badgeBgPaint)
-        val textY = cy - ((badgeTextPaint.descent() + badgeTextPaint.ascent()) / 2f)
-        canvas.drawText(type, cx, textY, badgeTextPaint)
+    private fun drawFittedText(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        y: Float,
+        maxWidth: Float,
+        basePaint: Paint
+    ) {
+        val measured = basePaint.measureText(text)
+        if (measured <= maxWidth || measured <= 0f) {
+            canvas.drawText(text, x, y, basePaint)
+        } else {
+            val scaledPaint = Paint(basePaint).apply {
+                textSize = (basePaint.textSize * (maxWidth / measured)).coerceAtLeast(6.5f)
+            }
+            canvas.drawText(text, x, y, scaledPaint)
+        }
     }
 
     private fun drawEmptyDayCell(canvas: Canvas, rowY: Float, startX: Float, colWidths: FloatArray) {
         var curX = startX
         for (i in colWidths.indices) {
             val centerX = curX + colWidths[i] / 2f
-            canvas.drawText("-", centerX, rowY + 15.5f, centerSmallPaint)
+            canvas.drawText("-", centerX, rowY + 17.5f, centerSmallPaint)
             curX += colWidths[i]
         }
     }
 
     private fun formatQty(qty: Double): String {
-        val s = if (qty % 1.0 == 0.0) {
-            qty.toInt().toString()
+        val rounded = kotlin.math.round(qty * 100.0) / 100.0
+        val s = if (rounded % 1.0 == 0.0) {
+            rounded.toLong().toString()
         } else {
-            String.format(java.util.Locale.US, "%.2f", qty).trimEnd('0').trimEnd('.')
+            String.format(java.util.Locale.US, "%.2f", rounded).trimEnd('0').trimEnd('.')
         }
         return "${s}L"
     }
 
     private fun formatAmt(amt: Double): String {
-        return if (amt % 1.0 == 0.0) {
-            amt.toInt().toString()
+        val rounded = kotlin.math.round(amt * 100.0) / 100.0
+        return if (rounded % 1.0 == 0.0) {
+            rounded.toLong().toString()
         } else {
-            String.format(java.util.Locale.US, "%.1f", amt).trimEnd('0').trimEnd('.')
+            String.format(java.util.Locale.US, "%.2f", rounded).trimEnd('0').trimEnd('.')
         }
     }
 
     private fun formatMilk(qty: Double): String {
-        val s = if (qty % 1.0 == 0.0) {
-            qty.toInt().toString()
+        val rounded = kotlin.math.round(qty * 100.0) / 100.0
+        val s = if (rounded % 1.0 == 0.0) {
+            rounded.toLong().toString()
         } else {
-            String.format(java.util.Locale.US, "%.1f", qty).trimEnd('0').trimEnd('.')
+            String.format(java.util.Locale.US, "%.2f", rounded).trimEnd('0').trimEnd('.')
         }
         return "$s L"
     }
 
     companion object {
         const val PAGE_WIDTH = 412
-        const val PAGE_HEIGHT = 680
-        const val MARGIN = 14f
+        const val PAGE_HEIGHT = 720
+        const val MARGIN = 8f
 
+        /**
+         * Builds a monthly customer statement PDF using [reportData].
+         *
+         * @param context Android context.
+         * @param reportData Aggregated customer statement report details.
+         * @return The created [File] representing the PDF bill.
+         */
         fun generateCustomerMonthlyPDF(context: Context, reportData: `in`.ignishers.milkmanager2.ui.pos.BillReportData): File {
             val custName = (reportData.customer.name ?: "Customer").replace("[^a-zA-Z0-9]".toRegex(), "_")
             val titleClean = reportData.title.replace("[^a-zA-Z0-9]".toRegex(), "_")
@@ -653,6 +733,12 @@ class PDFGenerator(
             return file ?: File(context.cacheDir, fileName)
         }
 
+        /**
+         * Shares a PDF file via the system share sheet (`ACTION_SEND`).
+         *
+         * @param context Android context to start activity from.
+         * @param file Target PDF file to share.
+         */
         fun shareFile(context: Context, file: File) {
             try {
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
@@ -667,6 +753,12 @@ class PDFGenerator(
             }
         }
 
+        /**
+         * Opens a PDF file in an external viewer app (`ACTION_VIEW`).
+         *
+         * @param context Android context to launch the viewer.
+         * @param file Target PDF file to view.
+         */
         fun openFile(context: Context, file: File) {
             try {
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
