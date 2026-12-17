@@ -39,8 +39,15 @@ data class YearlyReportItem(
 interface DailyTransactionRoomDao {
     @Query("SELECT * FROM milk_transaction")
     fun getAllTransactions(): kotlinx.coroutines.flow.Flow<List<DailyTransaction>>
+
+    @Query("SELECT * FROM milk_transaction ORDER BY transaction_date ASC, transaction_id ASC")
+    suspend fun getAllTransactionsList(): List<DailyTransaction>
+
     @Insert
     suspend fun insert(transaction: DailyTransaction): Long
+
+    @Insert
+    suspend fun insertAll(transactions: List<DailyTransaction>): List<Long>
 
     @Query("SELECT * FROM milk_transaction WHERE customer_id_fk = :customerId AND strftime('%m', transaction_date) = :month AND strftime('%Y', transaction_date) = :year")
     suspend fun getTransactionsByMonth(customerId: String, month: String, year: String): List<DailyTransaction>
@@ -68,6 +75,12 @@ interface DailyTransactionRoomDao {
 
     @Query("SELECT * FROM milk_transaction WHERE customer_id_fk = :customerId AND transaction_date BETWEEN :startDate AND :endDate ORDER BY transaction_date ASC, transaction_id ASC")
     suspend fun getTransactionsByDateRange(customerId: Long, startDate: String, endDate: String): List<DailyTransaction>
+
+    @Query("SELECT * FROM milk_transaction WHERE customer_id_fk = :customerId ORDER BY transaction_date ASC, transaction_id ASC")
+    suspend fun getAllTransactionsForCustomer(customerId: Long): List<DailyTransaction>
+
+    @Query("SELECT SUM(transaction_amount) FROM milk_transaction WHERE customer_id_fk = :customerId AND transaction_date >= :startDate AND transaction_date <= :endDate AND (transaction_session IS NULL OR transaction_session NOT LIKE 'Payment%')")
+    fun getCurrentMonthMilkTotalFlow(customerId: Long, startDate: String, endDate: String): Flow<BigDecimal?>
     
     // Aggregations
     @Query("SELECT SUM(transaction_quantity) FROM milk_transaction WHERE transaction_session NOT LIKE 'Payment%'")
@@ -90,4 +103,16 @@ interface DailyTransactionRoomDao {
 
     @Query("SELECT CAST(strftime('%Y', transaction_date) as INTEGER) as year, SUM(transaction_quantity) as totalMilk, SUM(transaction_amount) as totalRevenue FROM milk_transaction WHERE transaction_session NOT LIKE 'Payment%' AND strftime('%Y', transaction_date) >= :startYear GROUP BY year ORDER BY year")
     suspend fun getYearlyRevenueTrend(startYear: String): List<YearlyReportItem>
+
+    @Query("SELECT SUM(transaction_quantity) FROM milk_transaction WHERE transaction_session NOT LIKE 'Payment%' AND transaction_date >= :startDate AND transaction_date <= :endDate")
+    suspend fun getTotalMilkDateRange(startDate: String, endDate: String): BigDecimal?
+
+    @Query("SELECT SUM(transaction_amount) FROM milk_transaction WHERE transaction_session NOT LIKE 'Payment%' AND transaction_date >= :startDate AND transaction_date <= :endDate")
+    suspend fun getTotalRevenueDateRange(startDate: String, endDate: String): BigDecimal?
+
+    @Query("SELECT * FROM milk_transaction WHERE transaction_session NOT LIKE 'Payment%' AND transaction_date >= :startDate AND transaction_date <= :endDate ORDER BY transaction_date ASC, transaction_id ASC")
+    suspend fun getTransactionsDateRange(startDate: String, endDate: String): List<DailyTransaction>
+
+    @Query("SELECT * FROM milk_transaction WHERE transaction_session NOT LIKE 'Payment%' ORDER BY transaction_date ASC, transaction_id ASC")
+    suspend fun getAllMilkTransactions(): List<DailyTransaction>
 }

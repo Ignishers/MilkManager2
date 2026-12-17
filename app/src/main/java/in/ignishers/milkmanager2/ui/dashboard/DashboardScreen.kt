@@ -3,17 +3,26 @@ package `in`.ignishers.milkmanager2.ui.dashboard
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import `in`.ignishers.milkmanager2.utils.dragAndDrop
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
@@ -33,14 +42,37 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.koin.androidx.compose.koinViewModel
+import `in`.ignishers.milkmanager2.R
 import `in`.ignishers.milkmanager2.models.Customer
+import `in`.ignishers.milkmanager2.models.MilkRate
 import `in`.ignishers.milkmanager2.models.RouteGroup
 import java.math.BigDecimal
+import java.math.RoundingMode
 
+/**
+ * Primary home screen presenting delivery routes, customer cards, search filtering, and delivery action hubs.
+ *
+ * Supports long-press drag-and-drop customer reordering, route nesting, customer profile editing,
+ * quick navigation to Point of Sale, Analytics, Procurement, and Application Settings.
+ *
+ * @param currentRouteId ID of the active route group, or null if viewing root groups.
+ * @param onNavigateToRoute Callback to enter a sub-route.
+ * @param onNavigateBack Callback to navigate back.
+ * @param onNavigateToPos Callback to launch POS for a specific customer.
+ * @param onNavigateToSettings Callback to open the settings screen.
+ * @param onNavigateToSalesAnalytics Callback to open the analytics screen.
+ * @param onNavigateToPurchase Callback to open the milk purchase screen.
+ * @param onNavigateToRoot Callback to return to root level.
+ * @param viewModel Injected [DashboardViewModel].
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
@@ -49,6 +81,9 @@ fun DashboardScreen(
     onNavigateBack: () -> Unit,
     onNavigateToPos: (Long) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToSalesAnalytics: () -> Unit = {},
+    onNavigateToPurchase: () -> Unit = {},
+    onNavigateToRoot: () -> Unit = {},
     viewModel: DashboardViewModel = koinViewModel()
 ) {
     val context = LocalContext.current
@@ -56,18 +91,24 @@ fun DashboardScreen(
     val allRouteGroups by viewModel.routeGroups.collectAsState()
     val totalRevenue by viewModel.totalRevenue.collectAsState()
     val totalMilk by viewModel.totalMilk.collectAsState()
+    val isAutoEntryMasterEnabled by viewModel.isAutoEntryMasterEnabled.collectAsState()
+
+    LaunchedEffect(Unit) {
+        viewModel.checkPendingAutoEntries(context)
+    }
     
     var showAddCustomerDialog by remember { mutableStateOf(false) }
     var customerToEdit by remember { mutableStateOf<Customer?>(null) }
     
     var showAddRouteDialog by remember { mutableStateOf(false) }
-    var isReorderMode by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showMilkPriceDialog by remember { mutableStateOf(false) }
     
     // Action Menu States
     var selectedCustomerForAction by remember { mutableStateOf<Customer?>(null) }
     var selectedRouteForAction by remember { mutableStateOf<RouteGroup?>(null) }
+    var customerToMove by remember { mutableStateOf<Customer?>(null) }
+    var routeToMove by remember { mutableStateOf<RouteGroup?>(null) }
     
     var isFabExpanded by remember { mutableStateOf(false) }
     val fabRotation by animateFloatAsState(targetValue = if (isFabExpanded) 45f else 0f)
@@ -80,400 +121,950 @@ fun DashboardScreen(
         val custs = customers.filter { it.routeGroupId == currentRouteId }.sortedBy { it.sortOrder ?: 0 }
         uiItems = routes + custs
     }
-    val currentRouteName = allRouteGroups.find { it.id == currentRouteId }?.name ?: "Milk Manager"
+    val defaultAppName = stringResource(R.string.app_name)
+    val currentRouteName = allRouteGroups.find { it.id == currentRouteId }?.name ?: defaultAppName
 
+    val breadcrumbTrail = remember(allRouteGroups, currentRouteId) {
+        buildBreadcrumbTrail(allRouteGroups, currentRouteId)
+    }
+
+    val currentMilkRate by viewModel.currentMilkRate.collectAsState()
+
+    DashboardEditDialogs(
+        showAddCustomerDialog = showAddCustomerDialog,
+        customerToEdit = customerToEdit,
+        showAddRouteDialog = showAddRouteDialog,
+        showMilkPriceDialog = showMilkPriceDialog,
+        currentRouteId = currentRouteId,
+        currentMilkPrice = currentMilkRate?.price,
+        onDismissCustomer = {
+            showAddCustomerDialog = false
+            customerToEdit = null
+        },
+        onSaveCustomer = { customer ->
+            if (customerToEdit == null) {
+                customer.routeGroupId = currentRouteId
+                viewModel.addCustomer(customer)
+            } else {
+                viewModel.updateCustomer(customer)
+            }
+            showAddCustomerDialog = false
+            customerToEdit = null
+        },
+        onDismissRoute = { showAddRouteDialog = false },
+        onSaveRoute = { routeGroup ->
+            viewModel.addRouteGroup(routeGroup)
+            showAddRouteDialog = false
+        },
+        onDismissMilkPrice = { showMilkPriceDialog = false },
+        onSaveMilkPrice = { newRate ->
+            viewModel.saveMilkRate(newRate)
+            showMilkPriceDialog = false
+            Toast.makeText(context, context.getString(R.string.milk_price_updated), Toast.LENGTH_SHORT).show()
+        }
+    )
+
+    DashboardActionSheets(
+        selectedCustomer = selectedCustomerForAction,
+        selectedRoute = selectedRouteForAction,
+        onDismissCustomer = { selectedCustomerForAction = null },
+        onEditCustomer = { customer ->
+            customerToEdit = customer
+            selectedCustomerForAction = null
+        },
+        onMoveCustomer = { customer ->
+            customerToMove = customer
+            selectedCustomerForAction = null
+        },
+        onDeleteCustomer = { customer ->
+            if (customer.currentDue != null && customer.currentDue!! > BigDecimal.ZERO) {
+                Toast.makeText(context, context.getString(R.string.cannot_delete_customer_due), Toast.LENGTH_LONG).show()
+            } else {
+                viewModel.deleteCustomer(customer)
+            }
+            selectedCustomerForAction = null
+        },
+        onDismissRoute = { selectedRouteForAction = null },
+        onMoveRoute = { route ->
+            routeToMove = route
+            selectedRouteForAction = null
+        },
+        onDeleteRoute = { route ->
+            val hasSubRoutes = allRouteGroups.any { it.parentId == route.id }
+            val hasCustomers = customers.any { it.routeGroupId == route.id }
+            if (hasSubRoutes || hasCustomers) {
+                Toast.makeText(context, context.getString(R.string.cannot_delete_route_not_empty), Toast.LENGTH_LONG).show()
+            } else {
+                viewModel.deleteRouteGroup(route)
+            }
+            selectedRouteForAction = null
+        }
+    )
+
+    DashboardMoveDialogs(
+        customerToMove = customerToMove,
+        routeToMove = routeToMove,
+        allRouteGroups = allRouteGroups,
+        onDismissCustomerMove = { customerToMove = null },
+        onConfirmCustomerMove = { customer, targetRouteId ->
+            val maxSort = customers.filter { it.routeGroupId == targetRouteId }.maxOfOrNull { it.sortOrder ?: 0 } ?: -1
+            customer.sortOrder = maxSort + 1
+            customer.routeGroupId = targetRouteId
+            viewModel.updateCustomer(customer)
+            val targetName = allRouteGroups.find { it.id == targetRouteId }?.name ?: context.getString(R.string.main_dashboard)
+            Toast.makeText(context, context.getString(R.string.moved_item_to, customer.name ?: "", targetName), Toast.LENGTH_SHORT).show()
+            customerToMove = null
+        },
+        onDismissRouteMove = { routeToMove = null },
+        onConfirmRouteMove = { route, targetParentId ->
+            val maxSort = allRouteGroups.filter { it.parentId == targetParentId }.maxOfOrNull { it.sortOrder ?: 0 } ?: -1
+            route.sortOrder = maxSort + 1
+            route.parentId = targetParentId
+            viewModel.updateRouteGroup(route)
+            val targetName = allRouteGroups.find { it.id == targetParentId }?.name ?: context.getString(R.string.main_dashboard)
+            Toast.makeText(context, context.getString(R.string.moved_item_to, route.name ?: "", targetName), Toast.LENGTH_SHORT).show()
+            routeToMove = null
+        }
+    )
+
+    Scaffold(
+        topBar = {
+            DashboardTopBar(
+                currentRouteId = currentRouteId,
+                currentRouteName = currentRouteName,
+                isAutoEntryMasterEnabled = isAutoEntryMasterEnabled,
+                showMenu = showMenu,
+                onShowMenuChange = { showMenu = it },
+                onNavigateBack = onNavigateBack,
+                onNavigateToRoot = onNavigateToRoot,
+                onToggleAutoEntry = { enabled ->
+                    viewModel.setAutoEntryMasterEnabled(context, enabled)
+                    Toast.makeText(
+                        context,
+                        if (enabled) "Master Auto Entry ON (5:00 AM & 4:00 PM)" else "Master Auto Entry OFF",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onShowMilkPriceDialog = { showMilkPriceDialog = true },
+                onNavigateToSalesAnalytics = onNavigateToSalesAnalytics,
+                onNavigateToPurchase = onNavigateToPurchase,
+                onNavigateToSettings = onNavigateToSettings
+            )
+        },
+        floatingActionButton = {
+            DashboardExpandableFab(
+                isExpanded = isFabExpanded,
+                fabRotation = fabRotation,
+                onToggleExpand = { isFabExpanded = !isFabExpanded },
+                onAddRoute = {
+                    isFabExpanded = false
+                    showAddRouteDialog = true
+                },
+                onAddCustomer = {
+                    isFabExpanded = false
+                    showAddCustomerDialog = true
+                }
+            )
+        }
+    ) { paddingValues ->
+        DashboardBody(
+            paddingValues = paddingValues,
+            currentRouteId = currentRouteId,
+            breadcrumbTrail = breadcrumbTrail,
+            totalMilk = totalMilk,
+            totalRevenue = totalRevenue,
+            isAutoEntryMasterEnabled = isAutoEntryMasterEnabled,
+            uiItems = uiItems,
+            listState = listState,
+            onNavigateBack = onNavigateBack,
+            onNavigateToRoot = onNavigateToRoot,
+            onNavigateToRoute = onNavigateToRoute,
+            onNavigateToSalesAnalytics = onNavigateToSalesAnalytics,
+            onNavigateToPos = onNavigateToPos,
+            onRouteLongClick = { selectedRouteForAction = it },
+            onCustomerLongClick = { selectedCustomerForAction = it },
+            onMoveItem = { fromIndex, toIndex ->
+                val mutableItems = uiItems.toMutableList()
+                mutableItems.add(toIndex, mutableItems.removeAt(fromIndex))
+                uiItems = mutableItems
+                persistSortOrder(uiItems, viewModel::updateRouteSortOrder, viewModel::updateCustomerSortOrder)
+            }
+        )
+    }
+}
+
+private fun buildBreadcrumbTrail(
+    allRouteGroups: List<RouteGroup>,
+    currentRouteId: Long?
+): List<RouteGroup> {
+    if (currentRouteId == null) return emptyList()
+    val trail = mutableListOf<RouteGroup>()
+    var currId: Long? = currentRouteId
+    val visited = mutableSetOf<Long>()
+    while (currId != null && currId > 0L && visited.add(currId)) {
+        val group = allRouteGroups.find { it.id == currId } ?: break
+        trail.add(0, group)
+        currId = group.parentId
+    }
+    return trail
+}
+
+private fun collectDescendantRouteIds(
+    rootId: Long?,
+    allRouteGroups: List<RouteGroup>
+): Set<Long> {
+    if (rootId == null) return emptySet()
+    val descendants = mutableSetOf<Long>()
+    val queue = ArrayDeque<Long>()
+    queue.add(rootId)
+    while (queue.isNotEmpty()) {
+        val parentId = queue.removeFirst()
+        for (child in allRouteGroups) {
+            val childId = child.id
+            if (child.parentId == parentId && childId != null && descendants.add(childId)) {
+                queue.add(childId)
+            }
+        }
+    }
+    return descendants
+}
+
+private fun formatRevenue(totalRevenue: BigDecimal): String {
+    return if (totalRevenue.remainder(BigDecimal.ONE).compareTo(BigDecimal.ZERO) == 0) {
+        totalRevenue.setScale(0, RoundingMode.HALF_UP).toPlainString()
+    } else {
+        totalRevenue.setScale(2, RoundingMode.HALF_UP).toPlainString()
+    }
+}
+
+private fun persistSortOrder(
+    uiItems: List<Any>,
+    onUpdateRouteSortOrder: (RouteGroup, Int) -> Unit,
+    onUpdateCustomerSortOrder: (Customer, Int) -> Unit
+) {
+    uiItems.filterIsInstance<RouteGroup>().forEachIndexed { index, route ->
+        if (route.sortOrder != index) onUpdateRouteSortOrder(route, index)
+    }
+    uiItems.filterIsInstance<Customer>().forEachIndexed { index, customer ->
+        if (customer.sortOrder != index) onUpdateCustomerSortOrder(customer, index)
+    }
+}
+
+@Composable
+private fun DashboardEditDialogs(
+    showAddCustomerDialog: Boolean,
+    customerToEdit: Customer?,
+    showAddRouteDialog: Boolean,
+    showMilkPriceDialog: Boolean,
+    currentRouteId: Long?,
+    currentMilkPrice: BigDecimal?,
+    onDismissCustomer: () -> Unit,
+    onSaveCustomer: (Customer) -> Unit,
+    onDismissRoute: () -> Unit,
+    onSaveRoute: (RouteGroup) -> Unit,
+    onDismissMilkPrice: () -> Unit,
+    onSaveMilkPrice: (MilkRate) -> Unit
+) {
     if (showAddCustomerDialog || customerToEdit != null) {
         AddCustomerDialog(
             initialCustomer = customerToEdit,
-            onDismiss = { 
-                showAddCustomerDialog = false
-                customerToEdit = null
-            },
-            onSave = { customer ->
-                if (customerToEdit == null) {
-                    customer.routeGroupId = currentRouteId
-                    viewModel.addCustomer(customer)
-                } else {
-                    viewModel.updateCustomer(customer)
-                }
-                showAddCustomerDialog = false
-                customerToEdit = null
-            }
+            milkRate = currentMilkPrice ?: BigDecimal("60.0"),
+            onDismiss = onDismissCustomer,
+            onSave = onSaveCustomer
         )
     }
 
     if (showAddRouteDialog) {
         AddRouteDialog(
             parentId = currentRouteId,
-            onDismiss = { showAddRouteDialog = false },
-            onSave = { routeGroup ->
-                viewModel.addRouteGroup(routeGroup)
-                showAddRouteDialog = false
-            }
+            onDismiss = onDismissRoute,
+            onSave = onSaveRoute
         )
     }
 
     if (showMilkPriceDialog) {
-        val currentPrice = viewModel.currentMilkRate.collectAsState().value
         UpdateMilkPriceDialog(
-            currentPrice = currentPrice?.price,
-            onDismiss = { showMilkPriceDialog = false },
-            onSave = { newRate ->
-                viewModel.saveMilkRate(newRate)
-                showMilkPriceDialog = false
-                Toast.makeText(context, "Milk Price Updated!", Toast.LENGTH_SHORT).show()
-            }
+            currentPrice = currentMilkPrice,
+            onDismiss = onDismissMilkPrice,
+            onSave = onSaveMilkPrice
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DashboardActionSheets(
+    selectedCustomer: Customer?,
+    selectedRoute: RouteGroup?,
+    onDismissCustomer: () -> Unit,
+    onEditCustomer: (Customer) -> Unit,
+    onMoveCustomer: (Customer) -> Unit,
+    onDeleteCustomer: (Customer) -> Unit,
+    onDismissRoute: () -> Unit,
+    onMoveRoute: (RouteGroup) -> Unit,
+    onDeleteRoute: (RouteGroup) -> Unit
+) {
+    if (selectedCustomer != null) {
+        CustomerActionBottomSheet(
+            customer = selectedCustomer,
+            onDismiss = onDismissCustomer,
+            onEdit = { onEditCustomer(selectedCustomer) },
+            onMove = { onMoveCustomer(selectedCustomer) },
+            onDelete = { onDeleteCustomer(selectedCustomer) }
         )
     }
 
-    if (selectedCustomerForAction != null) {
-        ModalBottomSheet(onDismissRequest = { selectedCustomerForAction = null }) {
-            Column(modifier = Modifier.padding(bottom = 32.dp)) {
-                Text(
-                    text = "Manage ${selectedCustomerForAction?.name}",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(16.dp),
-                    fontWeight = FontWeight.Bold
-                )
-                HorizontalDivider()
-                ListItem(
-                    headlineContent = { Text("Edit Customer") },
-                    leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                    modifier = Modifier.clickable {
-                        customerToEdit = selectedCustomerForAction
-                        selectedCustomerForAction = null
-                    }
-                )
-                ListItem(
-                    headlineContent = { Text("Move to Route") },
-                    leadingContent = { Icon(Icons.Filled.ArrowForward, contentDescription = null) },
-                    modifier = Modifier.clickable {
-                        Toast.makeText(context, "Move feature coming soon", Toast.LENGTH_SHORT).show()
-                        selectedCustomerForAction = null
-                    }
-                )
-                ListItem(
-                    headlineContent = { Text("Delete Customer", color = MaterialTheme.colorScheme.error) },
-                    leadingContent = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                    modifier = Modifier.clickable {
-                        val c = selectedCustomerForAction!!
-                        if (c.currentDue != null && c.currentDue!! > BigDecimal.ZERO) {
-                            Toast.makeText(context, "Cannot delete: Customer has pending due!", Toast.LENGTH_LONG).show()
-                        } else {
-                            viewModel.deleteCustomer(c)
-                        }
-                        selectedCustomerForAction = null
-                    }
-                )
-            }
+    if (selectedRoute != null) {
+        RouteActionBottomSheet(
+            route = selectedRoute,
+            onDismiss = onDismissRoute,
+            onMove = { onMoveRoute(selectedRoute) },
+            onDelete = { onDeleteRoute(selectedRoute) }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomerActionBottomSheet(
+    customer: Customer,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.padding(bottom = 32.dp)) {
+            Text(
+                text = stringResource(R.string.manage_item, customer.name ?: ""),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(16.dp),
+                fontWeight = FontWeight.Bold
+            )
+            HorizontalDivider()
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.edit_customer)) },
+                leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                modifier = Modifier.clickable(onClick = onEdit)
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.move_to_route)) },
+                leadingContent = { Icon(Icons.Filled.ArrowForward, contentDescription = null) },
+                modifier = Modifier.clickable(onClick = onMove)
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.delete_customer), color = MaterialTheme.colorScheme.error) },
+                leadingContent = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                modifier = Modifier.clickable(onClick = onDelete)
+            )
         }
     }
+}
 
-    if (selectedRouteForAction != null) {
-        ModalBottomSheet(onDismissRequest = { selectedRouteForAction = null }) {
-            Column(modifier = Modifier.padding(bottom = 32.dp)) {
-                Text(
-                    text = "Manage ${selectedRouteForAction?.name}",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(16.dp),
-                    fontWeight = FontWeight.Bold
-                )
-                HorizontalDivider()
-                ListItem(
-                    headlineContent = { Text("Delete Route", color = MaterialTheme.colorScheme.error) },
-                    leadingContent = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                    modifier = Modifier.clickable {
-                        val route = selectedRouteForAction!!
-                        val hasSubRoutes = allRouteGroups.any { it.parentId == route.id }
-                        val hasCustomers = customers.any { it.routeGroupId == route.id }
-                        if (hasSubRoutes || hasCustomers) {
-                            Toast.makeText(context, "Cannot delete: Route is not empty!", Toast.LENGTH_LONG).show()
-                        } else {
-                            viewModel.deleteRouteGroup(route)
-                        }
-                        selectedRouteForAction = null
-                    }
-                )
-            }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RouteActionBottomSheet(
+    route: RouteGroup,
+    onDismiss: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.padding(bottom = 32.dp)) {
+            Text(
+                text = stringResource(R.string.manage_item, route.name ?: ""),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(16.dp),
+                fontWeight = FontWeight.Bold
+            )
+            HorizontalDivider()
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.move_route)) },
+                leadingContent = { Icon(Icons.Filled.ArrowForward, contentDescription = null) },
+                modifier = Modifier.clickable(onClick = onMove)
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.delete_route), color = MaterialTheme.colorScheme.error) },
+                leadingContent = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                modifier = Modifier.clickable(onClick = onDelete)
+            )
         }
     }
+}
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(currentRouteName, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    if (currentRouteId != null) {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    }
-                },
-                actions = {
-                    Box {
-                        IconButton(onClick = { 
-                            if (isReorderMode) {
-                                isReorderMode = false 
-                            } else {
-                                showMenu = true
-                            }
-                        }) {
-                            Icon(if (isReorderMode) Icons.Filled.Check else Icons.Filled.MoreVert, contentDescription = "Menu")
-                        }
-                        
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Reorder List") },
-                                onClick = { 
-                                    isReorderMode = true
-                                    showMenu = false 
-                                },
-                                leadingIcon = { Icon(Icons.Filled.List, contentDescription = null) }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Update Milk Price") },
-                                onClick = { 
-                                    showMilkPriceDialog = true
-                                    showMenu = false 
-                                },
-                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Sales Records") },
-                                onClick = { 
-                                    Toast.makeText(context, "Sales Records Coming Soon!", Toast.LENGTH_SHORT).show()
-                                    showMenu = false 
-                                },
-                                leadingIcon = { Icon(Icons.Filled.List, contentDescription = null) }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Settings") },
-                                onClick = { 
-                                    onNavigateToSettings()
-                                    showMenu = false 
-                                },
-                                leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) }
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                    actionIconContentColor = MaterialTheme.colorScheme.onPrimary
+@Composable
+private fun DashboardMoveDialogs(
+    customerToMove: Customer?,
+    routeToMove: RouteGroup?,
+    allRouteGroups: List<RouteGroup>,
+    onDismissCustomerMove: () -> Unit,
+    onConfirmCustomerMove: (Customer, Long?) -> Unit,
+    onDismissRouteMove: () -> Unit,
+    onConfirmRouteMove: (RouteGroup, Long?) -> Unit
+) {
+    if (customerToMove != null) {
+        val customerLabel = customerToMove.name ?: stringResource(R.string.customer)
+        MoveItemDialog(
+            title = stringResource(R.string.move_title, customerLabel),
+            currentParentId = customerToMove.routeGroupId,
+            availableRoutes = allRouteGroups,
+            onDismiss = onDismissCustomerMove,
+            onSelectDestination = { targetRouteId -> onConfirmCustomerMove(customerToMove, targetRouteId) }
+        )
+    }
+
+    if (routeToMove != null) {
+        val descendantIds = remember(routeToMove.id, allRouteGroups) {
+            collectDescendantRouteIds(routeToMove.id, allRouteGroups)
+        }
+        val availableRoutes = allRouteGroups.filter { it.id != routeToMove.id && it.id !in descendantIds }
+        val routeLabel = routeToMove.name ?: stringResource(R.string.route)
+        MoveItemDialog(
+            title = stringResource(R.string.move_title, routeLabel),
+            currentParentId = routeToMove.parentId,
+            availableRoutes = availableRoutes,
+            onDismiss = onDismissRouteMove,
+            onSelectDestination = { targetParentId -> onConfirmRouteMove(routeToMove, targetParentId) }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DashboardTopBar(
+    currentRouteId: Long?,
+    currentRouteName: String,
+    isAutoEntryMasterEnabled: Boolean,
+    showMenu: Boolean,
+    onShowMenuChange: (Boolean) -> Unit,
+    onNavigateBack: () -> Unit,
+    onNavigateToRoot: () -> Unit,
+    onToggleAutoEntry: (Boolean) -> Unit,
+    onShowMilkPriceDialog: () -> Unit,
+    onNavigateToSalesAnalytics: () -> Unit,
+    onNavigateToPurchase: () -> Unit,
+    onNavigateToSettings: () -> Unit
+) {
+    val isInSubRoute = currentRouteId != null
+    TopAppBar(
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = isInSubRoute) { onNavigateToRoot() }
+                    .padding(vertical = 4.dp, horizontal = if (isInSubRoute) 6.dp else 0.dp)
+                    .then(
+                        if (isInSubRoute) Modifier.background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                        else Modifier
+                    )
+            ) {
+                Text(
+                    text = currentRouteName,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                if (isInSubRoute) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                        modifier = Modifier.size(20.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Home,
+                                contentDescription = "Tap to jump to Dashboard",
+                                modifier = Modifier.size(12.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        navigationIcon = {
+            if (isInSubRoute) {
+                IconButton(onClick = onNavigateBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                }
+            }
+        },
+        actions = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(end = 4.dp)
+            ) {
+                Text(
+                    text = "Auto",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Switch(
+                    checked = isAutoEntryMasterEnabled,
+                    onCheckedChange = onToggleAutoEntry,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.primary,
+                        checkedTrackColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedBorderColor = MaterialTheme.colorScheme.onPrimary,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f),
+                        uncheckedTrackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.2f),
+                        uncheckedBorderColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.5f)
+                    )
+                )
+            }
+            DashboardOverflowMenu(
+                expanded = showMenu,
+                onExpandedChange = onShowMenuChange,
+                onShowMilkPriceDialog = onShowMilkPriceDialog,
+                onNavigateToSalesAnalytics = onNavigateToSalesAnalytics,
+                onNavigateToPurchase = onNavigateToPurchase,
+                onNavigateToSettings = onNavigateToSettings
             )
         },
-        floatingActionButton = {
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            titleContentColor = MaterialTheme.colorScheme.onPrimary,
+            navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
+            actionIconContentColor = MaterialTheme.colorScheme.onPrimary
+        )
+    )
+}
+
+@Composable
+private fun DashboardOverflowMenu(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onShowMilkPriceDialog: () -> Unit,
+    onNavigateToSalesAnalytics: () -> Unit,
+    onNavigateToPurchase: () -> Unit,
+    onNavigateToSettings: () -> Unit
+) {
+    Box {
+        IconButton(onClick = { onExpandedChange(true) }) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.menu))
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { onExpandedChange(false) }
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.update_milk_price)) },
+                onClick = {
+                    onShowMilkPriceDialog()
+                    onExpandedChange(false)
+                },
+                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) }
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.sales_records)) },
+                onClick = {
+                    onExpandedChange(false)
+                    onNavigateToSalesAnalytics()
+                },
+                leadingIcon = { Icon(Icons.Filled.List, contentDescription = null) }
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.milk_purchase_procurement)) },
+                onClick = {
+                    onExpandedChange(false)
+                    onNavigateToPurchase()
+                },
+                leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) }
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.settings)) },
+                onClick = {
+                    onNavigateToSettings()
+                    onExpandedChange(false)
+                },
+                leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun DashboardExpandableFab(
+    isExpanded: Boolean,
+    fabRotation: Float,
+    onToggleExpand: () -> Unit,
+    onAddRoute: () -> Unit,
+    onAddCustomer: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        AnimatedVisibility(visible = isExpanded) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.padding(end = 8.dp)
             ) {
-                AnimatedVisibility(visible = isFabExpanded) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.padding(end = 8.dp)
-                    ) {
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.padding(end = 8.dp)
-                        ) {
-                            Text("New Route", modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.labelLarge)
-                        }
-                        FloatingActionButton(
-                            onClick = { 
-                                isFabExpanded = false
-                                showAddRouteDialog = true 
-                            },
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(Icons.Filled.LocationOn, contentDescription = "Add Route")
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = isFabExpanded) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.padding(end = 8.dp)
-                    ) {
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.padding(end = 8.dp)
-                        ) {
-                            Text("New Customer", modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.labelLarge)
-                        }
-                        FloatingActionButton(
-                            onClick = { 
-                                isFabExpanded = false
-                                showAddCustomerDialog = true 
-                            },
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(Icons.Filled.Person, contentDescription = "Add Customer")
-                        }
-                    }
-                }
-
-                FloatingActionButton(
-                    onClick = { isFabExpanded = !isFabExpanded },
-                    containerColor = MaterialTheme.colorScheme.secondary
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.padding(end = 8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = "Expand",
-                        modifier = Modifier.rotate(fabRotation)
+                    Text(stringResource(R.string.new_route), modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.labelLarge)
+                }
+                FloatingActionButton(
+                    onClick = onAddRoute,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Filled.LocationOn, contentDescription = stringResource(R.string.add_route))
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = isExpanded) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.padding(end = 8.dp)
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.padding(end = 8.dp)
+                ) {
+                    Text(stringResource(R.string.new_customer), modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.labelLarge)
+                }
+                FloatingActionButton(
+                    onClick = onAddCustomer,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.Filled.Person, contentDescription = stringResource(R.string.add_customer))
+                }
+            }
+        }
+
+        FloatingActionButton(
+            onClick = onToggleExpand,
+            containerColor = MaterialTheme.colorScheme.secondary
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = stringResource(R.string.expand),
+                modifier = Modifier.rotate(fabRotation)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DashboardBody(
+    paddingValues: PaddingValues,
+    currentRouteId: Long?,
+    breadcrumbTrail: List<RouteGroup>,
+    totalMilk: BigDecimal,
+    totalRevenue: BigDecimal,
+    isAutoEntryMasterEnabled: Boolean,
+    uiItems: List<Any>,
+    listState: LazyListState,
+    onNavigateBack: () -> Unit,
+    onNavigateToRoot: () -> Unit,
+    onNavigateToRoute: (Long) -> Unit,
+    onNavigateToSalesAnalytics: () -> Unit,
+    onNavigateToPos: (Long) -> Unit,
+    onRouteLongClick: (RouteGroup) -> Unit,
+    onCustomerLongClick: (Customer) -> Unit,
+    onMoveItem: (fromIndex: Int, toIndex: Int) -> Unit
+) {
+    var swipeOffsetX by remember { mutableStateOf(0f) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(paddingValues)
+            .pointerInput(currentRouteId) {
+                if (currentRouteId != null) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            if (swipeOffsetX > 150f) {
+                                onNavigateBack()
+                            }
+                            swipeOffsetX = 0f
+                        },
+                        onHorizontalDrag = { _, dragAmount ->
+                            if (dragAmount > 0) { // Only track rightward swipe
+                                swipeOffsetX += dragAmount
+                            }
+                        }
                     )
                 }
             }
-        }
-    ) { paddingValues ->
-        var swipeOffsetX by remember { mutableStateOf(0f) }
+    ) {
+        val configuration = LocalConfiguration.current
+        val isCompact = configuration.screenWidthDp < 360
 
-        Column(
+        if (currentRouteId != null && breadcrumbTrail.isNotEmpty()) {
+            DashboardBreadcrumbBar(
+                currentRouteId = currentRouteId,
+                breadcrumbTrail = breadcrumbTrail,
+                onNavigateToRoot = onNavigateToRoot,
+                onNavigateToRoute = onNavigateToRoute
+            )
+        }
+
+        if (currentRouteId == null) {
+            DashboardSummaryCard(
+                totalMilk = totalMilk,
+                totalRevenue = totalRevenue,
+                isAutoEntryMasterEnabled = isAutoEntryMasterEnabled,
+                isCompact = isCompact,
+                onNavigateToSalesAnalytics = onNavigateToSalesAnalytics
+            )
+        }
+
+        DashboardItemsList(
+            uiItems = uiItems,
+            listState = listState,
+            onMoveItem = onMoveItem,
+            onRouteClick = onNavigateToRoute,
+            onRouteLongClick = onRouteLongClick,
+            onCustomerClick = onNavigateToPos,
+            onCustomerLongClick = onCustomerLongClick
+        )
+    }
+}
+
+@Composable
+private fun DashboardBreadcrumbBar(
+    currentRouteId: Long,
+    breadcrumbTrail: List<RouteGroup>,
+    onNavigateToRoot: () -> Unit,
+    onNavigateToRoute: (Long) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+    ) {
+        val breadcrumbScrollState = rememberScrollState()
+        LaunchedEffect(currentRouteId) {
+            breadcrumbScrollState.animateScrollTo(breadcrumbScrollState.maxValue)
+        }
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .pointerInput(currentRouteId) {
-                    if (currentRouteId != null) {
-                        detectHorizontalDragGestures(
-                            onDragEnd = {
-                                if (swipeOffsetX > 150f) {
-                                    onNavigateBack()
-                                }
-                                swipeOffsetX = 0f
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                if (dragAmount > 0) { // Only track rightward swipe
-                                    swipeOffsetX += dragAmount
-                                }
-                            }
-                        )
-                    }
-                }
+                .fillMaxWidth()
+                .horizontalScroll(breadcrumbScrollState)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            
-            if (currentRouteId == null) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Total Milk", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.labelLarge)
-                            Text("${totalMilk.toPlainString()} L", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Revenue", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.labelLarge)
-                            Text("₹${totalRevenue.toPlainString()}", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onNavigateToRoot() }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Home,
+                    contentDescription = "Home",
+                    modifier = Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Home",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
 
-            if (uiItems.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No entries found. Click + to add.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                val saveSortOrder: () -> Unit = {
-                    var routeOrder = 0
-                    var custOrder = 0
-                    uiItems.forEach { item ->
-                        if (item is RouteGroup) {
-                            if (item.sortOrder != routeOrder) viewModel.updateRouteSortOrder(item, routeOrder)
-                            routeOrder++
-                        } else if (item is Customer) {
-                            if (item.sortOrder != custOrder) viewModel.updateCustomerSortOrder(item, custOrder)
-                            custOrder++
-                        }
-                    }
-                }
+            breadcrumbTrail.forEachIndexed { index, route ->
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                )
 
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 80.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                val isLast = index == breadcrumbTrail.size - 1
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (isLast) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            if (isLast) {
+                                onNavigateToRoot()
+                            } else {
+                                onNavigateToRoute(route.id ?: 0L)
+                            }
+                        }
                 ) {
-                    items(uiItems.size, key = { index -> 
-                        val item = uiItems[index]
-                        if (item is RouteGroup) "r_${item.id}" else "c_${(item as Customer).id}" 
-                    }) { index ->
-                        val item = uiItems[index]
-                        val isFirstOfType = index == 0 || uiItems[index - 1]::class != item::class
-                        val isLastOfType = index == uiItems.lastIndex || uiItems[index + 1]::class != item::class
-
-                        if (item is RouteGroup) {
-                            RouteCard(
-                                routeGroup = item,
-                                isReorderMode = isReorderMode,
-                                canMoveUp = !isFirstOfType,
-                                canMoveDown = !isLastOfType,
-                                onMoveUp = {
-                                    val mutableItems = uiItems.toMutableList()
-                                    mutableItems.add(index - 1, mutableItems.removeAt(index))
-                                    uiItems = mutableItems
-                                    saveSortOrder()
-                                },
-                                onMoveDown = {
-                                    val mutableItems = uiItems.toMutableList()
-                                    mutableItems.add(index + 1, mutableItems.removeAt(index))
-                                    uiItems = mutableItems
-                                    saveSortOrder()
-                                },
-                                onClick = { if (!isReorderMode) onNavigateToRoute(item.id!!) },
-                                onLongClick = { if (!isReorderMode) selectedRouteForAction = item }
-                            )
-                        } else if (item is Customer) {
-                            CustomerCard(
-                                customer = item,
-                                isReorderMode = isReorderMode,
-                                canMoveUp = !isFirstOfType,
-                                canMoveDown = !isLastOfType,
-                                onMoveUp = {
-                                    val mutableItems = uiItems.toMutableList()
-                                    mutableItems.add(index - 1, mutableItems.removeAt(index))
-                                    uiItems = mutableItems
-                                    saveSortOrder()
-                                },
-                                onMoveDown = {
-                                    val mutableItems = uiItems.toMutableList()
-                                    mutableItems.add(index + 1, mutableItems.removeAt(index))
-                                    uiItems = mutableItems
-                                    saveSortOrder()
-                                },
-                                onClick = { if (!isReorderMode) onNavigateToPos(item.id!!) },
-                                onLongClick = { if (!isReorderMode) selectedCustomerForAction = item }
-                            )
-                        }
-                    }
+                    Text(
+                        text = route.name ?: "Route #${route.id}",
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isLast) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isLast) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
     }
 }
 
+@Composable
+private fun DashboardSummaryCard(
+    totalMilk: BigDecimal,
+    totalRevenue: BigDecimal,
+    isAutoEntryMasterEnabled: Boolean,
+    isCompact: Boolean,
+    onNavigateToSalesAnalytics: () -> Unit
+) {
+    val formattedRevenue = remember(totalRevenue) { formatRevenue(totalRevenue) }
+    val valueFontSize = if (isCompact) 18.sp else 22.sp
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (isCompact) 12.dp else 16.dp, vertical = 8.dp)
+            .clickable { onNavigateToSalesAnalytics() },
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+    ) {
+        Column(modifier = Modifier.padding(if (isCompact) 12.dp else 16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.total_milk), color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.labelLarge)
+                    Text("${totalMilk.toPlainString()} L", color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = valueFontSize, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.revenue), color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.labelLarge)
+                    Text("₹$formattedRevenue", color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = valueFontSize, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+            }
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 12.dp),
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isAutoEntryMasterEnabled) stringResource(R.string.auto_daily_entry_active) else stringResource(R.string.auto_daily_entry_inactive),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Surface(
+                    shape = MaterialTheme.shapes.extraSmall,
+                    color = if (isAutoEntryMasterEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = if (isAutoEntryMasterEnabled) stringResource(R.string.active) else stringResource(R.string.disabled),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isAutoEntryMasterEnabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "View Sales & Analytics →",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardItemsList(
+    uiItems: List<Any>,
+    listState: LazyListState,
+    onMoveItem: (fromIndex: Int, toIndex: Int) -> Unit,
+    onRouteClick: (Long) -> Unit,
+    onRouteLongClick: (RouteGroup) -> Unit,
+    onCustomerClick: (Long) -> Unit,
+    onCustomerLongClick: (Customer) -> Unit
+) {
+    if (uiItems.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.no_entries_found), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 80.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(uiItems.size, key = { index ->
+            val item = uiItems[index]
+            if (item is RouteGroup) "r_${item.id}" else "c_${(item as Customer).id}"
+        }) { index ->
+            val item = uiItems[index]
+            val isFirstOfType = index == 0 || uiItems[index - 1]::class != item::class
+            val isLastOfType = index == uiItems.lastIndex || uiItems[index + 1]::class != item::class
+
+            when (item) {
+                is RouteGroup -> RouteCard(
+                    routeGroup = item,
+                    canMoveUp = !isFirstOfType,
+                    canMoveDown = !isLastOfType,
+                    onMoveUp = { onMoveItem(index, index - 1) },
+                    onMoveDown = { onMoveItem(index, index + 1) },
+                    onClick = { onRouteClick(item.id!!) },
+                    onLongClick = { onRouteLongClick(item) }
+                )
+                is Customer -> CustomerCard(
+                    customer = item,
+                    canMoveUp = !isFirstOfType,
+                    canMoveDown = !isLastOfType,
+                    onMoveUp = { onMoveItem(index, index - 1) },
+                    onMoveDown = { onMoveItem(index, index + 1) },
+                    onClick = { onCustomerClick(item.id!!) },
+                    onLongClick = { onCustomerLongClick(item) }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Card representing a delivery territory / route group.
+ *
+ * @param routeGroup Associated [RouteGroup] model.
+ * @param canMoveUp True if this route can be shifted up in delivery order.
+ * @param canMoveDown True if this route can be shifted down.
+ * @param onMoveUp Callback to decrement route sequence index.
+ * @param onMoveDown Callback to increment route sequence index.
+ * @param onClick Callback to navigate into the route.
+ * @param onLongClick Callback to open route options (Rename, Delete, Move).
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RouteCard(
     routeGroup: RouteGroup, 
-    isReorderMode: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
@@ -492,40 +1083,58 @@ fun RouteCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
     ) {
         Row(
-            modifier = Modifier.padding(16.dp).fillMaxWidth(),
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Filled.LocationOn, contentDescription = "Route", tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            Icon(Icons.Filled.LocationOn, contentDescription = stringResource(R.string.route), tint = MaterialTheme.colorScheme.onSecondaryContainer)
             Spacer(modifier = Modifier.width(16.dp))
             Text(
-                text = routeGroup.name ?: "Unnamed Route",
+                text = routeGroup.name ?: stringResource(R.string.unnamed_route),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSecondaryContainer
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.weight(1f))
             
-            if (isReorderMode) {
-                Row {
-                    IconButton(onClick = onMoveUp, enabled = canMoveUp) {
-                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move Up")
-                    }
-                    IconButton(onClick = onMoveDown, enabled = canMoveDown) {
-                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move Down")
-                    }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowUp, 
+                        contentDescription = stringResource(R.string.move_up),
+                        tint = if (canMoveUp) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.3f)
+                    )
                 }
-            } else {
-                Icon(Icons.Filled.Menu, contentDescription = "Drag Handle", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown, 
+                        contentDescription = stringResource(R.string.move_down),
+                        tint = if (canMoveDown) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.3f)
+                    )
+                }
             }
         }
     }
 }
 
+/**
+ * Card representing a single customer along the delivery route.
+ *
+ * Displays customer name, outstanding balance status, and delivery sequence buttons.
+ *
+ * @param customer Associated [Customer] entity.
+ * @param canMoveUp True if customer can be moved up in route order.
+ * @param canMoveDown True if customer can be moved down in route order.
+ * @param onMoveUp Callback to decrement delivery sequence order.
+ * @param onMoveDown Callback to increment delivery sequence order.
+ * @param onClick Callback when tapped (opens Point of Sale flow).
+ * @param onLongClick Callback when long-pressed (opens customer options menu).
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CustomerCard(
     customer: Customer,
-    isReorderMode: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
@@ -543,45 +1152,131 @@ fun CustomerCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), 
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = customer.name ?: "Unknown",
+                    text = customer.name ?: stringResource(R.string.unknown_customer),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (!customer.mobile.isNullOrBlank()) {
-                        Text(
-                            text = customer.mobile!!,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (customer.currentDue != null && customer.currentDue!! > BigDecimal.ZERO) {
-                        Text(
-                            text = "Due: ₹${customer.currentDue}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.width(8.dp))
+                val due = customer.currentDue ?: BigDecimal.ZERO
+                Text(
+                    text = stringResource(R.string.due_format, due.toPlainString()),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (due > BigDecimal.ZERO) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
             Spacer(modifier = Modifier.width(8.dp))
-            if (isReorderMode) {
-                Row {
-                    IconButton(onClick = onMoveUp, enabled = canMoveUp) {
-                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move Up")
-                    }
-                    IconButton(onClick = onMoveDown, enabled = canMoveDown) {
-                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move Down")
-                    }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowUp, 
+                        contentDescription = stringResource(R.string.move_up),
+                        tint = if (canMoveUp) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                    )
                 }
-            } else {
-                Icon(Icons.Filled.Menu, contentDescription = "Drag Handle", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown, 
+                        contentDescription = stringResource(R.string.move_down),
+                        tint = if (canMoveDown) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                    )
+                }
             }
         }
     }
+}
+
+/**
+ * Selection dialog for moving a customer or sub-route into another territory route or root dashboard.
+ *
+ * @param title Dialog title string.
+ * @param currentParentId Current assigned route ID or null for root.
+ * @param availableRoutes List of eligible target route groups.
+ * @param onDismiss Callback when dismissing the dialog.
+ * @param onSelectDestination Callback providing the selected destination route ID (or null for root).
+ */
+@Composable
+fun MoveItemDialog(
+    title: String,
+    currentParentId: Long?,
+    availableRoutes: List<RouteGroup>,
+    onDismiss: () -> Unit,
+    onSelectDestination: (Long?) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 350.dp)
+            ) {
+                item {
+                    val isCurrent = currentParentId == null
+                    ListItem(
+                        headlineContent = { 
+                            Text(
+                                stringResource(R.string.main_dashboard_root), 
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
+                            ) 
+                        },
+                        leadingContent = { 
+                            Icon(Icons.Filled.Home, contentDescription = null, tint = MaterialTheme.colorScheme.primary) 
+                        },
+                        supportingContent = if (isCurrent) { { Text(stringResource(R.string.current_location)) } } else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isCurrent) {
+                                onSelectDestination(null)
+                            }
+                    )
+                    HorizontalDivider()
+                }
+
+                items(availableRoutes) { route ->
+                    val isCurrent = currentParentId == route.id
+                    ListItem(
+                        headlineContent = { 
+                            Text(
+                                route.name ?: stringResource(R.string.unnamed_route),
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
+                            ) 
+                        },
+                        leadingContent = { 
+                            Icon(Icons.Filled.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) 
+                        },
+                        supportingContent = if (isCurrent) { { Text(stringResource(R.string.current_location)) } } else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isCurrent) {
+                                onSelectDestination(route.id)
+                            }
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+    )
 }
