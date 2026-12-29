@@ -10,6 +10,8 @@ enum class SalesPeriodFilter(val label: String) {
     LAST_MONTH("Last Month")
 }
 
+// for analytics purpose
+
 enum class AnalyticsSubView(val label: String) {
     MONTHLY_TABLE("Monthly Table"),
     CHARTS("Charts & Trends"),
